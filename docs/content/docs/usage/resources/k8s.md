@@ -108,6 +108,8 @@ KubeCloudScaler can manage various types of Kubernetes workload resources. By de
 | `hpas` | Horizontal Pod Autoscalers |
 | `github-ars` | GitHub AutoScalingRunnerSets |
 | `scaledobjects` | KEDA ScaledObjects (use this for KEDA-managed Deployments/StatefulSets) |
+| `altinity-clickhouse-installations` | Altinity `ClickHouseInstallation` (`clickhouse.altinity.com/v1`), stopped through `spec.stop`; see [ClickHouse installations](#clickhouse-installations-altinity) |
+| `altinity-clickhouse-keeper-installations` | Altinity `ClickHouseKeeperInstallation` (`clickhouse-keeper.altinity.com/v1`), stopped through `spec.stop` |
 
 > [!WARNING]
 > Do not target `deployments` or `statefulsets` directly when an autoscaler (HPA or KEDA `ScaledObject`) manages the same workload — the controllers fight over `.spec.replicas` and the workload never stabilizes:
@@ -237,6 +239,131 @@ resource.customizations.ignoreDifferences.all: |
   managedFieldsManagers:
     - kubecloudscaler
 ```
+
+## ClickHouse installations (Altinity)
+
+The `altinity-clickhouse-installations` and `altinity-clickhouse-keeper-installations` types stop and start the custom resources of the [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) (0.25.0 and later) through their native `spec.stop` field. A stopped installation has every StatefulSet at 0 replicas and keeps its PVCs; a started one gets its pods back on the same PVCs.
+
+Do not select the operator's StatefulSets with the `statefulsets` type: the operator puts the replicas back on its next reconcile of the CR.
+
+### Values written
+
+The decision reads the original `spec.stop`: the `kubecloudscaler.cloud/original-value` annotation when present, else the live value.
+
+| Period | Original `spec.stop` | What the scaler does |
+|--------|----------------------|----------------------|
+| `down` | not stopped | records the original, sets `spec.stop: "1"` |
+| `up` | stopped | records the original, sets `spec.stop: "0"` |
+| `down` / `up` / outside every period | already in the period's target state, or no target | if the scaler changed the CR: writes the original value back exactly (removes `spec.stop` when there was none) and removes every `kubecloudscaler.cloud/*` annotation; otherwise nothing |
+
+The original value is stored as compact JSON in the `kubecloudscaler.cloud/original-value` annotation (`null`, `"no"`, `true`, `1`, ...). Each write is one JSON merge patch carrying only `spec.stop`, the changed scaler annotations and `metadata.resourceVersion`. While a CR is held in a stretch of windows of the same target, the scaler does not write again, so the period annotations keep the values of the first window.
+
+### Example: servers and Keeper
+
+Use one scaler CR per type, each with `namespaces` and `names`, so neither selects another team's CRs. Keeper's down window starts 5 minutes after the servers' and ends 5 minutes before theirs:
+
+```yaml
+apiVersion: kubecloudscaler.cloud/v1alpha3
+kind: K8s
+metadata:
+  name: clickhouse-servers
+spec:
+  resources:
+    types:
+      - altinity-clickhouse-installations
+    names:
+      - analytics
+  config:
+    namespaces:
+      - clickhouse
+  periods:
+    - type: "down"
+      name: "night"
+      time:
+        recurring:
+          days:
+            - all
+          startTime: "07:00"
+          endTime: "20:00"
+          timezone: "UTC"
+          reverse: true
+---
+apiVersion: kubecloudscaler.cloud/v1alpha3
+kind: K8s
+metadata:
+  name: clickhouse-keeper
+spec:
+  resources:
+    types:
+      - altinity-clickhouse-keeper-installations
+    names:
+      - analytics-keeper
+  config:
+    namespaces:
+      - clickhouse
+  periods:
+    - type: "down"
+      name: "night"
+      time:
+        recurring:
+          days:
+            - all
+          startTime: "06:55"
+          endTime: "20:05"
+          timezone: "UTC"
+          reverse: true
+```
+
+### Caveats
+
+- **Success means the patch was accepted**, not that the pods reached 0. With `spec.suspend: true` the operator ignores `spec.stop`.
+- **Keeper stops after the servers and starts before them**: a stopped Keeper makes replicated tables read-only. Keep at least 5 minutes between Keeper's windows and the servers': the scaler requeues every minute and two scaler CRs requeue independently.
+- **Stopping deletes the CR-level Service**: clients get a DNS failure, not a refused connection.
+- **A `stop` inherited from a ClickHouseInstallationTemplate is not read.** The scaler reads and writes only the CR's own `spec.stop`.
+- **CR annotations reach the pods.** The operator copies every CR annotation onto the pod template, Services, PVCs, PDB and Secrets. To keep the scaler keys off them, add the five keys to the operator configuration's `annotation.exclude` (exact keys):
+
+  ```yaml
+  annotation:
+    exclude:
+      - kubecloudscaler.cloud/original-value
+      - kubecloudscaler.cloud/period-type
+      - kubecloudscaler.cloud/period-start-time
+      - kubecloudscaler.cloud/period-end-time
+      - kubecloudscaler.cloud/period-timezone
+  ```
+
+- **GitOps with self-heal**: a tool rendering `spec.stop` or the CR annotations must ignore `/spec/stop` and the `kubecloudscaler.cloud/*` annotations. If the `kubecloudscaler.cloud/original-value` annotation is lost while the scaler holds a CR stopped, the CR stays stopped with no error; the sign is a CR with `spec.stop` set and no scaler annotation outside every period.
+- **A restore that fails at the end of a window is retried only at the next period change**: the controller skips a steady out-of-period state (shared by every type).
+- **Two scaler CRs selecting the same CR flip it on every reconcile**, each flip a full cluster stop or start.
+- **Changed between read and write**: a conflict on another field (labels, status) is retried up to 3 attempts; a conflict on `spec.stop` or a scaler annotation is reported as a failure.
+
+### Rollback
+
+- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) attempts one restore of every object it changed. A failed restore is not reported and the scaler CR is deleted anyway: after deleting it, run the leftover listing below, which must return nothing.
+- **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
+- **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:
+
+1. List the leftovers:
+
+   ```bash
+   kubectl --context <ctx> get chi,chk -A -o json | jq -r '.items[] | select(.metadata.annotations["kubecloudscaler.cloud/original-value"]) | "\(.kind) \(.metadata.namespace)/\(.metadata.name) \(.metadata.annotations["kubecloudscaler.cloud/original-value"])"'
+   ```
+
+2. Generate one restore patch per object (kind, namespace, name, patch, tab-separated):
+
+   ```bash
+   kubectl --context <ctx> get chi,chk -A -o json | jq -r '.items[] | select(.metadata.annotations["kubecloudscaler.cloud/original-value"]) | [(.kind|ascii_downcase), .metadata.namespace, .metadata.name, ({spec:{stop:(.metadata.annotations["kubecloudscaler.cloud/original-value"]|fromjson)}, metadata:{annotations:(.metadata.annotations|with_entries(select(.key|startswith("kubecloudscaler.cloud/")))|map_values(null))}}|tojson)] | @tsv'
+   ```
+
+   Then apply each line with `kubectl --context <ctx> -n <ns> patch <kind> <name> --type merge -p '<json>'`. For an original of `null` (no `spec.stop`), `"no"` and `true`:
+
+   ```bash
+   kubectl --context <ctx> -n clickhouse patch clickhouseinstallation analytics --type merge -p '{"spec":{"stop":null},"metadata":{"annotations":{"kubecloudscaler.cloud/original-value":null,"kubecloudscaler.cloud/period-type":null,"kubecloudscaler.cloud/period-start-time":null,"kubecloudscaler.cloud/period-end-time":null,"kubecloudscaler.cloud/period-timezone":null}}}'
+   kubectl --context <ctx> -n clickhouse patch clickhouseinstallation reporting --type merge -p '{"spec":{"stop":"no"},"metadata":{"annotations":{"kubecloudscaler.cloud/original-value":null,"kubecloudscaler.cloud/period-type":null,"kubecloudscaler.cloud/period-start-time":null,"kubecloudscaler.cloud/period-end-time":null,"kubecloudscaler.cloud/period-timezone":null}}}'
+   kubectl --context <ctx> -n clickhouse patch clickhousekeeperinstallation analytics-keeper --type merge -p '{"spec":{"stop":true},"metadata":{"annotations":{"kubecloudscaler.cloud/original-value":null,"kubecloudscaler.cloud/period-type":null,"kubecloudscaler.cloud/period-start-time":null,"kubecloudscaler.cloud/period-end-time":null,"kubecloudscaler.cloud/period-timezone":null}}}'
+   ```
+
+3. Re-run the listing: it returns nothing.
 
 ## Complete Configuration Examples
 

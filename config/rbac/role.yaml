@@ -58,6 +58,22 @@ rules:
   - patch
   - update
 - apiGroups:
+  - clickhouse-keeper.altinity.com
+  resources:
+  - clickhousekeeperinstallations
+  verbs:
+  - get
+  - list
+  - patch
+- apiGroups:
+  - clickhouse.altinity.com
+  resources:
+  - clickhouseinstallations
+  verbs:
+  - get
+  - list
+  - patch
+- apiGroups:
   - keda.sh
   resources:
   - scaledobjects

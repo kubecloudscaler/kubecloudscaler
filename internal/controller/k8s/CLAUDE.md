@@ -9,6 +9,10 @@ Scales Kubernetes workloads based on time periods.
 - CronJobs (`common.ResourceCronJobs`)
 - HPAs (`common.ResourceHPA`)
 - GitHub AutoScalingRunnerSets
+- KEDA ScaledObjects (`common.ResourceScaledObjects`)
+- CloudNativePG Clusters (`common.ResourceCNPGClusters`)
+- Altinity ClickHouse installations (`common.ResourceAltinityClickHouseInstallations`)
+- Altinity ClickHouse Keeper installations (`common.ResourceAltinityClickHouseKeeperInstallations`)
 
 ## Handler Chain
 

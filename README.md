@@ -157,10 +157,12 @@ kubectl apply -f <scaler-resource.yaml>
 
 | Kind | Resource types |
 |------|---------------|
-| K8s | `deployments`, `statefulsets`, `cronjobs`, `hpa`, `github-ars`, `scaledobjects`, `cnpg-clusters` |
+| K8s | `deployments`, `statefulsets`, `cronjobs`, `hpa`, `github-ars`, `scaledobjects`, `cnpg-clusters`, `altinity-clickhouse-installations`, `altinity-clickhouse-keeper-installations` |
 | Gcp | `vm-instances` |
 
 For `cnpg-clusters`, scaling toggles the [CloudNativePG](https://cloudnative-pg.io/) `cnpg.io/hibernation` annotation: a down period hibernates the cluster (all pods are shut down while PVCs are preserved) and an up period resumes it. This makes it possible to power off non-production databases outside business hours while keeping their data intact.
+
+For `altinity-clickhouse-installations` and `altinity-clickhouse-keeper-installations`, scaling sets the native `spec.stop` field of the [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) custom resources: a down period stops the installation (every StatefulSet at 0 replicas, PVCs kept) and the end of the period writes the original value back. Use one scaler per type and keep Keeper's down window inside the servers', see the [Kubernetes resources documentation](docs/content/docs/usage/resources/k8s.md#clickhouse-installations-altinity).
 
 ### Period configuration
 

@@ -20,6 +20,9 @@ const (
 	ResourceScaledObjects ResourceKind = "scaledobjects"
 	ResourceCNPGClusters  ResourceKind = "cnpg-clusters"
 	ResourceVMInstances   ResourceKind = "vm-instances"
+
+	ResourceAltinityClickHouseInstallations       ResourceKind = "altinity-clickhouse-installations"
+	ResourceAltinityClickHouseKeeperInstallations ResourceKind = "altinity-clickhouse-keeper-installations"
 )
 
 // Resources defines the configuration for managed resources.
