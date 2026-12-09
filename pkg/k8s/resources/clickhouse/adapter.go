@@ -151,12 +151,13 @@ func (u *stopUpdater) Update(
 }
 
 func sameStopState(read, fresh *unstructured.Unstructured) bool {
-	readStop, readFound := stopOf(read)
-	freshStop, freshFound := stopOf(fresh)
-	if readFound != freshFound || !equality.Semantic.DeepEqual(readStop, freshStop) {
-		return false
-	}
-	return maps.Equal(scalerAnnotations(read.GetAnnotations()), scalerAnnotations(fresh.GetAnnotations()))
+	return sameStop(read, fresh) && maps.Equal(scalerAnnotations(read.GetAnnotations()), scalerAnnotations(fresh.GetAnnotations()))
+}
+
+func sameStop(a, b *unstructured.Unstructured) bool {
+	aStop, aFound := stopOf(a)
+	bStop, bFound := stopOf(b)
+	return aFound == bFound && equality.Semantic.DeepEqual(aStop, bStop)
 }
 
 func scalerAnnotations(annotations map[string]string) map[string]string {
@@ -176,9 +177,7 @@ func buildStopPatch(read, cur *unstructured.Unstructured) ([]byte, error) {
 
 func stopPatch(read, cur *unstructured.Unstructured, resourceVersion string) ([]byte, error) {
 	annotations := changedAnnotations(read.GetAnnotations(), cur.GetAnnotations())
-	readStop, readFound := stopOf(read)
-	curStop, curFound := stopOf(cur)
-	stopChanged := readFound != curFound || !equality.Semantic.DeepEqual(readStop, curStop)
+	stopChanged := !sameStop(read, cur)
 	if len(annotations) == 0 && !stopChanged {
 		return nil, nil
 	}
@@ -189,6 +188,7 @@ func stopPatch(read, cur *unstructured.Unstructured, resourceVersion string) ([]
 	}
 	patch := map[string]any{"metadata": metadata}
 	if stopChanged {
+		curStop, _ := stopOf(cur)
 		patch["spec"] = map[string]any{"stop": curStop}
 	}
 

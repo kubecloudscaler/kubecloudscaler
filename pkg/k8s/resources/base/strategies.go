@@ -510,12 +510,13 @@ func (s *AltinityStopStrategy) ApplyScaling(
 	origRaw, hasOrig := item.GetAnnotations()[origKey]
 	live, _ := item.Stop()
 
-	original := live
+	var original any
 	if hasOrig {
-		original = nil
 		if err := kjson.Unmarshal([]byte(origRaw), &original); err != nil {
 			return false, fmt.Errorf("error parsing %s annotation: %w", origKey, err)
 		}
+	} else {
+		original = live
 	}
 
 	var target string
