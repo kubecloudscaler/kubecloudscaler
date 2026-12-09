@@ -311,6 +311,9 @@ status:
   comments: "time period processed"
 ```
 
+Outside every period, a run that leaves `failed` entries is retried at every reconcile (every minute) until the restore succeeds.
+With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute, for at most 10 minutes after the deletion; `comments` then reads `restore on delete failed, retrying until <deadline>`.
+
 ## Best Practices
 
 1. **Start with Dry-Run**: Test your configuration with `dryRun: true` before applying changes

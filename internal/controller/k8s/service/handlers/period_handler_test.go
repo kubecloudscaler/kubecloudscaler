@@ -169,6 +169,26 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
 			Expect(nextCalled).To(BeTrue())
 		})
+
+		It("should NOT skip remaining when the previous noaction run reported failures", func() {
+			scaler.Status.CurrentPeriod.Failed = []common.ScalerStatusFailed{
+				{Kind: "deployments", Name: "app", Reason: "conflict"},
+			}
+
+			nextCalled := false
+			handler.SetNext(&testutil.MockHandler{
+				ExecuteFunc: func(ctx *service.ReconciliationContext) error {
+					nextCalled = true
+					return nil
+				},
+			})
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.SkipRemaining).To(BeFalse())
+			Expect(nextCalled).To(BeTrue())
+		})
 	})
 
 	Context("When period validation fails (invalid period spec)", func() {

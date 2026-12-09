@@ -185,6 +185,17 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
 		})
+
+		It("should NOT skip remaining when the previous noaction run reported failures", func() {
+			scaler.Status.CurrentPeriod.Failed = []common.ScalerStatusFailed{
+				{Kind: "vm-instances", Name: "vm-1", Reason: "operation failed"},
+			}
+
+			err := periodHandler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.SkipRemaining).To(BeFalse())
+		})
 	})
 
 	Context("When handling finalizer deletion", func() {

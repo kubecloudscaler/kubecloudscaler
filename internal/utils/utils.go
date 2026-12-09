@@ -2,7 +2,10 @@
 package utils
 
 import (
+	"time"
+
 	"github.com/rs/zerolog"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -92,4 +95,15 @@ func SetActivePeriod(
 	status.CurrentPeriod.Name = onPeriod.Name
 
 	return onPeriod, nil
+}
+
+// HasFailures reports whether the last recorded run left resources it could not scale.
+func HasFailures(cp *common.ScalerStatusPeriod) bool {
+	return cp != nil && len(cp.Failed) > 0
+}
+
+// HoldFinalizerForRestore reports whether a scaler being deleted keeps its finalizer so a failed
+// restoreOnDelete restore is retried, until RestoreOnDeleteTimeout after deletedAt.
+func HoldFinalizerForRestore(restoreOnDelete bool, failed []common.ScalerStatusFailed, deletedAt *metav1.Time) bool {
+	return restoreOnDelete && len(failed) > 0 && deletedAt != nil && time.Since(deletedAt.Time) < RestoreOnDeleteTimeout
 }

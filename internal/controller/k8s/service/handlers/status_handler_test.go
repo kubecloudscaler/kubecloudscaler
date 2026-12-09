@@ -19,6 +19,7 @@ package handlers_test
 import (
 	"context"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -115,6 +116,53 @@ var _ = Describe("StatusHandler", func() {
 			controllerutil.AddFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)
 			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(reconCtx.Scaler).Build()
 			reconCtx.ShouldFinalize = true
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+	})
+
+	Context("When the restoreOnDelete restore fails during deletion", func() {
+		var failed []common.ScalerStatusFailed
+
+		setupDeleting := func(deletedAt time.Time) {
+			scaler.Spec.Config.RestoreOnDelete = true
+			controllerutil.AddFinalizer(scaler, handlers.ScalerFinalizer)
+			scaler.SetDeletionTimestamp(&metav1.Time{Time: deletedAt})
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(scaler).WithStatusSubresource(scaler).Build()
+			reconCtx.ShouldFinalize = true
+			failed = []common.ScalerStatusFailed{{Kind: "deployments", Name: "app", Reason: "conflict"}}
+			reconCtx.FailedResults = failed
+		}
+
+		It("keeps the finalizer, reports the failure in status and requeues within the bound", func() {
+			setupDeleting(time.Now())
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.RequeueAfter).To(Equal(utils.ReconcileSuccessDuration))
+			latest := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(latest, handlers.ScalerFinalizer)).To(BeTrue())
+			Expect(latest.Status.CurrentPeriod.Failed).To(Equal(failed))
+			Expect(*latest.Status.Comments).To(ContainSubstring("restore on delete failed"))
+		})
+
+		It("removes the finalizer once the bound is reached", func() {
+			setupDeleting(time.Now().Add(-utils.RestoreOnDeleteTimeout - time.Minute))
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("removes the finalizer when the restore succeeds", func() {
+			setupDeleting(time.Now())
+			reconCtx.FailedResults = nil
 
 			err := handler.Execute(reconCtx)
 

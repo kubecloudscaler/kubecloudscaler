@@ -63,6 +63,7 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	h.configureResourceSettings(ctx)
 
 	prevPeriodType := previousPeriodType(ctx.Scaler.Status.CurrentPeriod)
+	prevFailed := utils.HasFailures(ctx.Scaler.Status.CurrentPeriod)
 
 	period, err := h.resolveActivePeriod(ctx)
 	if err != nil {
@@ -71,7 +72,7 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	ctx.Period = period
 	ctx.ResourceConfig.K8s.Period = period
 
-	if h.shouldSkipNoaction(ctx, prevPeriodType) {
+	if h.shouldSkipNoaction(ctx, prevPeriodType, prevFailed) {
 		ctx.Logger.Debug().Str("period", periodPkg.NoactionPeriodName).Msg("no action period, skipping")
 		ctx.SkipRemaining = true
 		if ctx.RequeueAfter == 0 {
@@ -176,12 +177,13 @@ func patchStatusComments(ctx *service.ReconciliationContext, comments *string) e
 }
 
 // shouldSkipNoaction returns true when we can safely skip the rest of the chain
-// because the period is still "noaction" (steady state). During deletion this
-// must always return false so that StatusHandler can remove the finalizer.
+// because the period is still "noaction" (steady state) and the previous run restored
+// every resource. During deletion this must always return false so that StatusHandler
+// can remove the finalizer.
 // Comparison is on Type rather than Name so a user-defined period literally named
 // "noaction" is not mistaken for the system fallback.
-func (h *PeriodHandler) shouldSkipNoaction(ctx *service.ReconciliationContext, prevPeriodType string) bool {
-	if ctx.ShouldFinalize {
+func (h *PeriodHandler) shouldSkipNoaction(ctx *service.ReconciliationContext, prevPeriodType string, prevFailed bool) bool {
+	if ctx.ShouldFinalize || prevFailed {
 		return false
 	}
 	return prevPeriodType == periodPkg.NoactionPeriodName && string(ctx.Period.Type) == periodPkg.NoactionPeriodName
