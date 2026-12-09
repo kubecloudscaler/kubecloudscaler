@@ -402,3 +402,90 @@ func TestStopItem_SetStopAndMetadata(t *testing.T) {
 	assert.Equal(t, adapterNs, item.GetNamespace())
 	assert.Equal(t, map[string]string{"team": "data", adapterTypeKey: "up"}, item.GetAnnotations())
 }
+
+func TestStopUpdater_AC17_ReReadFailureIsReturnedWithoutRetry(t *testing.T) {
+	read := adapterCHI("7", map[string]any{"team": "data"}, adapterSpec())
+	dyn := newAdapterClient(read.DeepCopy())
+	conflictOnPatch(dyn, 100)
+	dyn.PrependReactor("get", "clickhouseinstallations", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(adapterCHIGVR.GroupResource(), adapterName)
+	})
+	updater := &stopUpdater{client: dyn.Resource(adapterCHIGVR)}
+
+	_, err := updater.Update(context.Background(), adapterNs, downItem(read.DeepCopy()), updateOpts())
+
+	require.Error(t, err)
+	assert.True(t, apierrors.IsNotFound(err), "expected a NotFound error, got: %v", err)
+	assert.Equal(t, []string{"patch", "get"}, verbs(dyn.Actions()))
+}
+
+func TestStopUpdater_AC17_StopPresenceChangeIsNotRetried(t *testing.T) {
+	tests := []struct {
+		name      string
+		readStop  []any
+		freshStop []any
+		item      func(read *unstructured.Unstructured) *stopItem
+	}{
+		{
+			name:      "AC17 spec.stop added on the fresh object",
+			readStop:  nil,
+			freshStop: []any{"1"},
+			item:      downItem,
+		},
+		{
+			name:      "AC17 spec.stop removed on the fresh object",
+			readStop:  []any{"1"},
+			freshStop: nil,
+			item: func(read *unstructured.Unstructured) *stopItem {
+				cur := read.DeepCopy()
+				unstructured.RemoveNestedField(cur.Object, "spec", "stop")
+				return &stopItem{obj: cur, read: read}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			read := adapterCHI("7", map[string]any{"team": "data"}, adapterSpec(tt.readStop...))
+			fresh := adapterCHI("8", map[string]any{"team": "data"}, adapterSpec(tt.freshStop...))
+			dyn := newAdapterClient(fresh.DeepCopy())
+			conflictOnPatch(dyn, 1)
+			updater := &stopUpdater{client: dyn.Resource(adapterCHIGVR)}
+
+			_, err := updater.Update(context.Background(), adapterNs, tt.item(read.DeepCopy()), updateOpts())
+
+			require.Error(t, err)
+			assert.True(t, apierrors.IsConflict(err), "expected a conflict error, got: %v", err)
+			assert.Equal(t, []string{"patch", "get"}, verbs(dyn.Actions()))
+			assert.Len(t, patchActions(dyn.Actions()), 1)
+		})
+	}
+}
+
+func TestStopUpdater_AC17_ConflictOnNonScalerAnnotationRetriesWithoutIt(t *testing.T) {
+	read := adapterCHI("7", map[string]any{"team": "data"}, adapterSpec())
+	fresh := adapterCHI("8", map[string]any{"team": "platform"}, adapterSpec())
+	dyn := newAdapterClient(fresh.DeepCopy())
+	conflictOnPatch(dyn, 1)
+	updater := &stopUpdater{client: dyn.Resource(adapterCHIGVR)}
+
+	_, err := updater.Update(context.Background(), adapterNs, downItem(read.DeepCopy()), updateOpts())
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"patch", "get", "patch"}, verbs(dyn.Actions()))
+	patches := patchActions(dyn.Actions())
+	require.Len(t, patches, 2)
+	second := decodePatch(t, patches[1].GetPatch())
+	metadata, ok := second["metadata"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "8", metadata["resourceVersion"])
+	annotations, ok := metadata["annotations"].(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, annotations, "team")
+	assert.ElementsMatch(t, []string{adapterOrigKey, adapterTypeKey}, keysOf(annotations))
+
+	live, err := dyn.Resource(adapterCHIGVR).Namespace(adapterNs).Get(context.Background(), adapterName, metaV1.GetOptions{})
+	require.NoError(t, err)
+	stop, _, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "stop")
+	assert.Equal(t, "1", stop)
+	assert.Equal(t, "platform", live.GetAnnotations()["team"])
+}
