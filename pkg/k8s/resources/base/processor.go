@@ -54,6 +54,14 @@ type ResourceItem interface {
 	SetAnnotations(map[string]string)
 }
 
+// StopFieldItem is a ResourceItem whose spec.stop field can be read and written.
+type StopFieldItem interface {
+	ResourceItem
+	Stop() (value any, found bool)
+	SetStop(value any)
+	RemoveStop()
+}
+
 // ScalingStrategy defines the interface for resource-specific scaling logic.
 type ScalingStrategy interface {
 	// ApplyScaling applies scaling logic based on period type.

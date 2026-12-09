@@ -70,9 +70,10 @@ Let `o` be `orig` when present, else the live `spec.stop`.
 | Case | Action |
 |---|---|
 | No target, or `stopped(o)` equals the target | **Restore.** If `orig` is present: write `o` back as `spec.stop` (`null` removes the key), and remove every `kubecloudscaler.cloud/*` annotation. If `orig` is absent: nothing. |
-| `stopped(o)` differs from the target | **Act.** Record `orig` if absent, write the period annotations, and set `spec.stop` to `"1"` (down) or `"0"` (up). |
+| `stopped(o)` differs from the target, `orig` present, and the live `spec.stop` already holds the value Act would write | **Hold.** Nothing: the period annotations are not refreshed for a later window of the same target. |
+| `stopped(o)` differs from the target, otherwise | **Act.** Record `orig` if absent, write the period annotations, and set `spec.stop` to `"1"` (down) or `"0"` (up). |
 
-The scaler's annotations sit on a CR only while the scaler holds it away from its original state, and the scaler writes only when it changes `spec.stop`. So, given upstream item 3, two common sequences cause no rolling restart:
+The scaler's annotations sit on a CR only while the scaler holds it away from its original state, and the scaler writes only when it changes `spec.stop` (Hold covers a new day or the next window of a continuous stretch). So, given upstream item 3, two common sequences cause no rolling restart:
 - a down window on a running cluster, then restore;
 - a down window followed by an up window.
 
@@ -80,7 +81,7 @@ The scaler's annotations sit on a CR only while the scaler holds it away from it
 
 | # | Live `spec.stop` (read through unstructured) | Legal? | `stopped` | Recorded `orig` | Restored to |
 |---|---|---|---|---|---|
-| S1 | absent (no `spec`, or `spec` without `stop`) | yes | false | `null` | absent |
+| S1 | absent (`spec` without `stop`; both CRDs require `spec`) | yes | false | `null` | absent |
 | S2 | `null` | yes | false | `null` | absent |
 | S3 | string in {`1`,`true`,`yes`,`on`,`enable`,`enabled`}, any case | yes | true | the string | the same string |
 | S4 | string in {`0`,`false`,`no`,`off`,`disable`,`disabled`}, any case | yes | false | the string | the same string |
@@ -97,12 +98,12 @@ The scaler's annotations sit on a CR only while the scaler holds it away from it
 
 ## Acceptance criteria
 
-Unit criteria exercise the strategy and the updater on unstructured objects. **[envtest]** criteria run against an API server loaded with the real 0.27.4 CHI and CHK CRDs.
+Unit criteria exercise the strategy and the updater on unstructured objects. **[envtest]** criteria run against an API server loaded with the real 0.27.4 CHI and CHK CRDs, plus the 0.27.0 CHI CRD for AC16.
 
 **Down (target stopped)**
 - AC1. S1, down → patch sets `spec.stop: "1"`, `orig: "null"` and the period annotations; reported success.
 - AC2. S4 (`stop: "off"`), down → `spec.stop: "1"`, `orig: "\"off\""`.
-- AC3. Second reconcile in the same window (`orig` present, `spec.stop: "1"`, same period annotations) → no API call; reported success.
+- AC3. Later reconcile while held (`orig` present, `spec.stop: "1"`), down, with the same period or one whose start and end differ (next day, next window of a weekend) → no API call, not reported.
 - AC4. S3 (`stop: "Yes"`), no `orig`, down → no API call (already stopped).
 
 **Up (target running)**
@@ -118,20 +119,22 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
 - AC12. `orig: "abc"` → failure reported with the parse error, no API call.
 
 **Shapes**
-- AC13. Each row S1 to S8, down then out of period → `orig` and the restored value match the table. The S3 and S4 rows include mixed case (`"Yes"`, `"OFF"`); S7 includes `-1`; S8 covers `1.5`, `{}` and `[]`.
+- AC13. Each row S1 to S8, acted on with the period that changes it (down when `stopped` is false, up when true), then out of period → `orig` and the restored value match the table. The S3 and S4 rows include mixed case (`"Yes"`, `"OFF"`); S7 includes `-1`; S8 covers `1.5`, `{}` and `[]`.
 
 **Write path**
 - AC14. A write is one JSON merge patch (`types.MergePatchType`, field manager `utils.FieldManager`). It carries `metadata.resourceVersion` from the read, plus only the changed scaler annotations and `spec.stop`. Removed annotations and a removed `spec.stop` are sent as `null`. No other field appears.
-- AC15. [envtest] S1 object, down then out of period → ends with no `spec.stop` key, no scaler annotation, and every other field equal to before.
-- AC16. [envtest] Writing `"1"`, then restoring `"no"`, `true`, `1` and `1.5`, is accepted by both CRDs.
-- AC17. [envtest] Object changed between read and patch → the API server returns 409, reported as failure; the next reconcile succeeds.
+- AC15. [envtest] S1 object (`spec` without `stop`), down then out of period → ends with no `spec.stop` key, no scaler annotation, and every other field equal to before.
+- AC16. [envtest] Writing `"1"`, then restoring `"no"`, `true`, `1` and `1.5`, is accepted by both 0.27.4 CRDs. Against the 0.27.0 CHI CRD (string enum), `"1"`, `"0"` and a restored `"no"` are accepted.
+- AC17. [envtest] Object changed between read and patch:
+  - in a field other than `spec.stop` and the scaler annotations (labels, status) → the 409 is retried with a fresh read, at most 3 attempts (`retry.RetryOnConflict`), and the patch lands;
+  - in `spec.stop` or a scaler annotation → no retry, reported as failure.
 
 **Wiring**
 - AC18. Both types are listed by `GetAvailableResources()`. `resources.NewResource` returns a working resource for each, against `clickhouse.altinity.com/v1/clickhouseinstallations` and `clickhouse-keeper.altinity.com/v1/clickhousekeeperinstallations`.
 - AC19. Both types combine with `deployments` or `scaledobjects` in one CR: neither is in `AppsResources` or `HpaResources`.
 - AC20. On a cluster without the Altinity CRDs, listing the type fails. It is reported as one failure (`Name: "N/A"`), and the scaler's other types are still processed (existing loop, `scaling_handler.go:70-95`).
 - AC21. The generated ClusterRole (`config/rbac/role.yaml`, `helm/templates/manager-rbac.yaml`) grants `get;list;patch` on both resources, nothing more.
-- AC22. Deleting the scaler CR restores every object it changed, through the existing finalizer path: S1 down, then delete → object as in AC8.
+- AC22. Deleting the scaler CR (`restoreOnDelete`, default true) restores every object it changed, through the existing finalizer path: S1 down, then delete → object as in AC8.
 
 **Docs** (`docs/content/docs/usage/resources/k8s.md`)
 - AC23. The page lists both types and the values written. It also states:
@@ -141,20 +144,26 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
   - a template-inherited `stop` is not read;
   - do not select the operator's StatefulSets with the `statefulsets` type;
   - CR annotations reach the pods, so consecutive `up` windows on a CR that its own spec stops roll its pods at each window change, unless the five scaler keys (listed exactly) are in the operator's `annotation.exclude`;
-  - a GitOps tool rendering `spec.stop` with self-heal must ignore `/spec/stop`;
+  - a GitOps tool rendering `spec.stop` or the CR annotations with self-heal must ignore `/spec/stop` and the `kubecloudscaler.cloud/*` annotations; if `orig` is lost while the scaler holds a CR stopped, the CR stays stopped with no error, and the sign is a CR with `spec.stop` set and no scaler annotation outside every period;
+  - Keeper's windows keep at least 5 minutes from the servers' (the scaler requeues every minute, and two scaler CRs requeue independently);
+  - a restore that fails at the end of a window is retried only at the next period change, because the controller skips a steady out-of-period state (shared by every type);
+  - two scaler CRs selecting the same CR flip it on every reconcile, each flip a full cluster stop or start;
   - the rollback procedure below.
 
 ## Rollback
 
 - **Deleting the scaler CR** restores the objects (AC22).
-- **Removing a type from a live scaler, or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:
+- **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
+- The `original-value` format (compact JSON) is persisted on live objects: a later format change must still read it.
+- **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:
   1. List the leftovers: `kubectl --context <ctx> get chi,chk -A -o json | jq -r '.items[] | select(.metadata.annotations["kubecloudscaler.cloud/original-value"]) | "\(.kind) \(.metadata.namespace)/\(.metadata.name) \(.metadata.annotations["kubecloudscaler.cloud/original-value"])"'`
-  2. For each object, merge-patch `spec.stop` to the recorded value (`null` removes it) and set every `kubecloudscaler.cloud/*` annotation to `null`.
+  2. Generate one restore patch per object, then apply each line with `kubectl --context <ctx> -n <ns> patch <kind> <name> --type merge -p '<json>'`:
+     `kubectl --context <ctx> get chi,chk -A -o json | jq -r '.items[] | select(.metadata.annotations["kubecloudscaler.cloud/original-value"]) | [(.kind|ascii_downcase), .metadata.namespace, .metadata.name, ({spec:{stop:(.metadata.annotations["kubecloudscaler.cloud/original-value"]|fromjson)}, metadata:{annotations:(.metadata.annotations|with_entries(select(.key|startswith("kubecloudscaler.cloud/")))|map_values(null))}}|tojson)] | @tsv'`
   3. Re-run the listing: it returns nothing.
 
 ## Design
 
 - **Package.** `pkg/k8s/resources/clickhouse`, parameterised by GVR and kind, with one constructor per type. The item wraps the live `*unstructured.Unstructured`.
 - **Strategy.** A new `base.AltinityStopStrategy` implements the Strategy table. It reaches `spec.stop` through an interface implemented by the ClickHouse item: read the raw value, set a value, remove it. An item without that interface is a type-assertion error.
-- **Bookkeeping.** The annotation manager gains a raw-string variant beside `AddBoolAnnotations` / `RestoreBoolAnnotations`, for the raw `orig`. The bool variants keep their behaviour.
-- **Writes.** The processor's `ResourceUpdater.Update` contract is kept. The ClickHouse updater builds the AC14 merge patch from the difference between the object as read and as changed by the strategy. It sends nothing when there is no difference, per the repo rule to prefer Patch over Update.
+- **Bookkeeping.** The strategy writes the raw `orig` itself next to `AddAnnotations`, and restores with `RemoveAnnotations`: the exported `AnnotationManager` interface is unchanged, so external implementers keep compiling.
+- **Writes.** The processor's `ResourceUpdater.Update` contract is kept. The ClickHouse updater builds the AC14 merge patch from the difference between the object as read and as changed by the strategy. It sends nothing when there is no difference, per the repo rule to prefer Patch over Update. On a 409 it re-reads the object and resends the same changes with the fresh `resourceVersion`, only when the fresh `spec.stop` and scaler annotations equal the ones read (AC17).
