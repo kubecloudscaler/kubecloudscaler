@@ -45,7 +45,7 @@ References are to operator `release-0.27.4` unless noted.
 2. **CR overrides template.** A CR `stop` with any value overrides a template's (`type_spec.go`, `MergeTypeOverrideByNonEmptyValues`; `HasValue()` is `s != nil`). Removing a CR value can therefore change the effective state when a template sets `stop`. That is why restore puts the exact original back.
 3. **CR annotations reach the pods.** Every CR annotation is copied onto the generated StatefulSet pod template, Services, PVCs, PDB and Secrets (`annotator.go`, `appendCRProvidedAnnotations`).
    - The default operator config filters nothing, and `annotation.exclude` matches exact keys only (`util.CopyMapExclude`).
-   - Verified live on dev-core-1 (`audit-dev`): the CHI's three annotations are all on the StatefulSet pod template.
+   - Verified on a live 0.27.x install: the CHI's annotations are all on the StatefulSet pod template.
    - A spec change makes the operator re-render the StatefulSet. If the scaler's annotations changed at the same time, running pods get a rolling restart.
 4. **Stopping deletes the CR-level Service.** Clients then get a DNS failure, not a refused connection.
 
@@ -126,7 +126,7 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
 - AC15. [envtest] S1 object (`spec` without `stop`), down then out of period → ends with no `spec.stop` key, no scaler annotation, and every other field equal to before.
 - AC16. [envtest] Writing `"1"`, then restoring `"no"`, `true`, `1` and `1.5`, is accepted by both 0.27.4 CRDs. Against the 0.27.0 CHI CRD (string enum), `"1"`, `"0"` and a restored `"no"` are accepted.
 - AC17. [envtest] Object changed between read and patch:
-  - in a field other than `spec.stop` and the scaler annotations (labels, status) → the 409 is retried with a fresh read, at most 3 attempts (`retry.RetryOnConflict`), and the patch lands;
+  - in a field other than `spec.stop` and the scaler annotations (labels, status) → the 409 is retried with a fresh read, at most 3 attempts (`retry.OnError` with `conflictBackoff`), and the patch lands;
   - in `spec.stop` or a scaler annotation → no retry, reported as failure.
 
 **Wiring**
@@ -134,7 +134,7 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
 - AC19. Both types combine with `deployments` or `scaledobjects` in one CR: neither is in `AppsResources` or `HpaResources`.
 - AC20. On a cluster without the Altinity CRDs, listing the type fails. It is reported as one failure (`Name: "N/A"`), and the scaler's other types are still processed (existing loop, `scaling_handler.go:70-95`).
 - AC21. The generated ClusterRole (`config/rbac/role.yaml`, `helm/templates/manager-rbac.yaml`) grants `get;list;patch` on both resources, nothing more.
-- AC22. Deleting the scaler CR (`restoreOnDelete`, default true) restores every object it changed, through the existing finalizer path: S1 down, then delete → object as in AC8.
+- AC22. Deleting the scaler CR (`restoreOnDelete`, default true) attempts one restore of every object it changed, through the existing finalizer path: S1 down, then delete → object as in AC8. A failed restore is not reported and does not block the deletion (shared finalizer path).
 
 **Docs** (`docs/content/docs/usage/resources/k8s.md`)
 - AC23. The page lists both types and the values written. It also states:
@@ -143,7 +143,7 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
   - stopping deletes the CR-level Service;
   - a template-inherited `stop` is not read;
   - do not select the operator's StatefulSets with the `statefulsets` type;
-  - CR annotations reach the pods, so consecutive `up` windows on a CR that its own spec stops roll its pods at each window change, unless the five scaler keys (listed exactly) are in the operator's `annotation.exclude`;
+  - CR annotations reach the pods, Services, PVCs, PDB and Secrets unless the five scaler keys (listed exactly) are in the operator's `annotation.exclude`;
   - a GitOps tool rendering `spec.stop` or the CR annotations with self-heal must ignore `/spec/stop` and the `kubecloudscaler.cloud/*` annotations; if `orig` is lost while the scaler holds a CR stopped, the CR stays stopped with no error, and the sign is a CR with `spec.stop` set and no scaler annotation outside every period;
   - Keeper's windows keep at least 5 minutes from the servers' (the scaler requeues every minute, and two scaler CRs requeue independently);
   - a restore that fails at the end of a window is retried only at the next period change, because the controller skips a steady out-of-period state (shared by every type);
@@ -152,7 +152,7 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
 
 ## Rollback
 
-- **Deleting the scaler CR** restores the objects (AC22).
+- **Deleting the scaler CR** attempts one restore of the objects (AC22); run the leftover listing below afterwards.
 - **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
 - The `original-value` format (compact JSON) is persisted on live objects: a later format change must still read it.
 - **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:

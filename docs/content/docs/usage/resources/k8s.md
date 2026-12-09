@@ -248,12 +248,13 @@ Do not select the operator's StatefulSets with the `statefulsets` type: the oper
 
 ### Values written
 
-| Period | Live `spec.stop` | What the scaler does |
-|--------|------------------|----------------------|
-| `down` | not stopped | sets `spec.stop: "1"` |
-| `up` | stopped | sets `spec.stop: "0"` |
-| `down` / `up` | already in the target state, as the CR's own value | nothing |
-| outside every period | changed by the scaler | writes the original value back exactly (removes `spec.stop` when there was none) and removes every `kubecloudscaler.cloud/*` annotation |
+The decision reads the original `spec.stop`: the `kubecloudscaler.cloud/original-value` annotation when present, else the live value.
+
+| Period | Original `spec.stop` | What the scaler does |
+|--------|----------------------|----------------------|
+| `down` | not stopped | records the original, sets `spec.stop: "1"` |
+| `up` | stopped | records the original, sets `spec.stop: "0"` |
+| `down` / `up` / outside every period | already in the period's target state, or no target | if the scaler changed the CR: writes the original value back exactly (removes `spec.stop` when there was none) and removes every `kubecloudscaler.cloud/*` annotation; otherwise nothing |
 
 The original value is stored as compact JSON in the `kubecloudscaler.cloud/original-value` annotation (`null`, `"no"`, `true`, `1`, ...). Each write is one JSON merge patch carrying only `spec.stop`, the changed scaler annotations and `metadata.resourceVersion`. While a CR is held in a stretch of windows of the same target, the scaler does not write again, so the period annotations keep the values of the first window.
 
@@ -319,7 +320,7 @@ spec:
 - **Keeper stops after the servers and starts before them**: a stopped Keeper makes replicated tables read-only. Keep at least 5 minutes between Keeper's windows and the servers': the scaler requeues every minute and two scaler CRs requeue independently.
 - **Stopping deletes the CR-level Service**: clients get a DNS failure, not a refused connection.
 - **A `stop` inherited from a ClickHouseInstallationTemplate is not read.** The scaler reads and writes only the CR's own `spec.stop`.
-- **CR annotations reach the pods.** The operator copies every CR annotation onto the pod template, Services, PVCs, PDB and Secrets, so consecutive `up` windows on a CR that its own spec stops roll its pods at each window change. To avoid it, add the five scaler keys to the operator configuration's `annotation.exclude` (exact keys):
+- **CR annotations reach the pods.** The operator copies every CR annotation onto the pod template, Services, PVCs, PDB and Secrets. To keep the scaler keys off them, add the five keys to the operator configuration's `annotation.exclude` (exact keys):
 
   ```yaml
   annotation:
@@ -338,7 +339,7 @@ spec:
 
 ### Rollback
 
-- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) restores every object it changed.
+- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) attempts one restore of every object it changed. A failed restore is not reported and the scaler CR is deleted anyway: after deleting it, run the leftover listing below, which must return nothing.
 - **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
 - **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:
 

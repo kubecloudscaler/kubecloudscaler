@@ -65,7 +65,7 @@ type StopFieldItem interface {
 // ScalingStrategy defines the interface for resource-specific scaling logic.
 type ScalingStrategy interface {
 	// ApplyScaling applies scaling logic based on period type.
-	// Returns true if the resource was already restored (no action needed).
+	// Returns true when no write is needed.
 	ApplyScaling(ctx context.Context, resource ResourceItem, periodType string, period *periodPkg.Period) (bool, error)
 	// GetKind returns the resource kind for status reporting.
 	GetKind() string

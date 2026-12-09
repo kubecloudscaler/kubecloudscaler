@@ -25,7 +25,7 @@ const conflictAttempts = 3
 
 var conflictBackoff = wait.Backoff{Steps: conflictAttempts, Duration: 10 * time.Millisecond, Factor: 1.0, Jitter: 0.1}
 
-// stopItem wraps an Altinity installation; read is the object as the getter returned it, nil for listed items.
+// stopItem.read is nil for listed items and Update dereferences it: pass only getter items to Update.
 type stopItem struct {
 	obj  *unstructured.Unstructured
 	read *unstructured.Unstructured
@@ -170,7 +170,6 @@ func scalerAnnotations(annotations map[string]string) map[string]string {
 	return out
 }
 
-// buildStopPatch returns the merge patch from read to cur, or nil when spec.stop and the annotations are unchanged.
 func buildStopPatch(read, cur *unstructured.Unstructured) ([]byte, error) {
 	return stopPatch(read, cur, read.GetResourceVersion())
 }

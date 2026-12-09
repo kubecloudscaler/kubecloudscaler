@@ -469,7 +469,6 @@ const (
 )
 
 // AltinityStopStrategy stops and starts Altinity ClickHouse and ClickHouse Keeper installations through spec.stop.
-// It records the original spec.stop as compact JSON and writes only when it changes spec.stop.
 type AltinityStopStrategy struct {
 	kind          string
 	logger        *zerolog.Logger
