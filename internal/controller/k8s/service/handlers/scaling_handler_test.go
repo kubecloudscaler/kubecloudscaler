@@ -18,14 +18,21 @@ package handlers_test
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
+	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -34,10 +41,36 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/handlers"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/testutil"
+	internalUtils "github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 	k8sUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/resources"
 )
+
+var (
+	clickhouseInstallationsGVR = schema.GroupVersionResource{
+		Group:    "clickhouse.altinity.com",
+		Version:  "v1",
+		Resource: "clickhouseinstallations",
+	}
+	clickhouseKeeperInstallationsGVR = schema.GroupVersionResource{
+		Group:    "clickhouse-keeper.altinity.com",
+		Version:  "v1",
+		Resource: "clickhousekeeperinstallations",
+	}
+	scaledObjectsGVR = schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}
+)
+
+func newAltinityDynamicClient() *dynamicfake.FakeDynamicClient {
+	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			clickhouseInstallationsGVR:       "ClickHouseInstallationList",
+			clickhouseKeeperInstallationsGVR: "ClickHouseKeeperInstallationList",
+			scaledObjectsGVR:                 "ScaledObjectList",
+		},
+	)
+}
 
 var _ = Describe("ScalingHandler", func() {
 	var (
@@ -145,6 +178,76 @@ var _ = Describe("ScalingHandler", func() {
 			Expect(err).ToNot(HaveOccurred())
 			// Results may be empty or nil if no resources are found, but chain should continue
 			Expect(nextCalled).To(BeTrue())
+		})
+	})
+
+	Context("When ClickHouse types are combined with app or HPA types", func() {
+		BeforeEach(func() {
+			reconCtx.ResourceConfig.K8s.DynamicClient = newAltinityDynamicClient()
+			reconCtx.ResourceConfig.K8s.Namespaces = []string{"default"}
+		})
+
+		DescribeTable("AC19 accepts the combination and reports no failure",
+			func(kinds []common.ResourceKind) {
+				scaler.Spec.Resources.Types = kinds
+
+				Expect(handler.Execute(reconCtx)).To(Succeed())
+
+				Expect(reconCtx.FailedResults).To(BeEmpty())
+			},
+			Entry("AC19 deployments with clickhouse-installations",
+				[]common.ResourceKind{common.ResourceDeployments, common.ResourceClickHouseInstallations}),
+			Entry("AC19 scaledobjects with clickhouse-keeper-installations",
+				[]common.ResourceKind{common.ResourceScaledObjects, common.ResourceClickHouseKeeperInstallations}),
+		)
+
+		It("AC19 control: deployments with scaledobjects is still rejected", func() {
+			scaler.Spec.Resources.Types = []common.ResourceKind{common.ResourceDeployments, common.ResourceScaledObjects}
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+
+			Expect(reconCtx.FailedResults).To(ConsistOf(common.ScalerStatusFailed{
+				Kind:   "N/A",
+				Name:   "N/A",
+				Reason: internalUtils.ErrMixedAppsHPA.Error(),
+			}))
+		})
+	})
+
+	Context("When the Altinity CRDs are not installed", func() {
+		It("AC20 reports one N/A failure and still processes the other types", func() {
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec:       appsv1.DeploymentSpec{Replicas: ptr.To(int32(2))},
+			}
+			k8sClient := fake.NewSimpleClientset(deployment)
+			dyn := newAltinityDynamicClient()
+			dyn.PrependReactor("list", "clickhouseinstallations", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewNotFound(clickhouseInstallationsGVR.GroupResource(), "")
+			})
+			reconCtx.K8sClient = k8sClient
+			reconCtx.ResourceConfig = resources.Config{K8s: &k8sUtils.Config{
+				Client:        k8sClient,
+				DynamicClient: dyn,
+				Namespaces:    []string{"default"},
+				Period: &period.Period{
+					Name:      "down",
+					Type:      common.PeriodTypeDown,
+					IsActive:  true,
+					StartTime: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+					EndTime:   time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC),
+					Spec:      &common.RecurringPeriod{Timezone: ptr.To("UTC")},
+				},
+			}}
+			scaler.Spec.Resources.Types = []common.ResourceKind{common.ResourceClickHouseInstallations, common.ResourceDeployments}
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+
+			Expect(reconCtx.FailedResults).To(HaveLen(1))
+			Expect(reconCtx.FailedResults[0].Kind).To(Equal(string(common.ResourceClickHouseInstallations)))
+			Expect(reconCtx.FailedResults[0].Name).To(Equal("N/A"))
+			Expect(reconCtx.FailedResults[0].Reason).ToNot(BeEmpty())
+			Expect(reconCtx.SuccessResults).To(ContainElement(HaveField("Name", "web")))
 		})
 	})
 })

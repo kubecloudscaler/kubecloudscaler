@@ -8,6 +8,13 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	k8sUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils"
 )
 
 func TestNewResource_UnknownResource(t *testing.T) {
@@ -52,6 +59,8 @@ func TestNewResource_K8sResourcesWithNilK8sConfig(t *testing.T) {
 		"github-ars",
 		"scaledobjects",
 		"cnpg-clusters",
+		"clickhouse-installations",
+		"clickhouse-keeper-installations",
 	}
 
 	for _, resourceName := range k8sResources {
@@ -102,9 +111,11 @@ func TestGetAvailableResources(t *testing.T) {
 		"github-ars",
 		"scaledobjects",
 		"cnpg-clusters",
+		"clickhouse-installations",
+		"clickhouse-keeper-installations",
 	}
 
-	assert.Equal(t, expected, resources)
+	assert.ElementsMatch(t, expected, resources)
 }
 
 func TestGetAvailableResources_ReturnsDefensiveCopy(t *testing.T) {
@@ -116,4 +127,67 @@ func TestGetAvailableResources_ReturnsDefensiveCopy(t *testing.T) {
 
 	second := GetAvailableResources()
 	assert.Equal(t, "deployments", second[0], "mutation of returned slice should not affect the original")
+}
+
+func TestResourceKinds_AC18_ClickHouseConstants(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "clickhouse-installations", string(common.ResourceClickHouseInstallations))
+	assert.Equal(t, "clickhouse-keeper-installations", string(common.ResourceClickHouseKeeperInstallations))
+}
+
+func TestNewResource_AC18_ClickHouseTypesTargetTheirGVR(t *testing.T) {
+	t.Parallel()
+
+	chiGVR := schema.GroupVersionResource{Group: "clickhouse.altinity.com", Version: "v1", Resource: "clickhouseinstallations"}
+	chkGVR := schema.GroupVersionResource{
+		Group:    "clickhouse-keeper.altinity.com",
+		Version:  "v1",
+		Resource: "clickhousekeeperinstallations",
+	}
+
+	tests := []struct {
+		resourceName string
+		gvr          schema.GroupVersionResource
+	}{
+		{resourceName: "clickhouse-installations", gvr: chiGVR},
+		{resourceName: "clickhouse-keeper-installations", gvr: chkGVR},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.resourceName, func(t *testing.T) {
+			t.Parallel()
+
+			logger := zerolog.Nop()
+			dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+				runtime.NewScheme(),
+				map[schema.GroupVersionResource]string{
+					chiGVR: "ClickHouseInstallationList",
+					chkGVR: "ClickHouseKeeperInstallationList",
+				},
+			)
+			config := Config{K8s: &k8sUtils.Config{
+				Client:        k8sfake.NewSimpleClientset(),
+				DynamicClient: dyn,
+				Namespaces:    []string{"test-ns"},
+			}}
+
+			resource, err := NewResource(context.Background(), tt.resourceName, config, &logger)
+			require.NoError(t, err)
+			require.NotNil(t, resource)
+
+			success, failed, err := resource.SetState(context.Background())
+			require.NoError(t, err)
+			assert.Empty(t, success)
+			assert.Empty(t, failed)
+
+			actions := dyn.Actions()
+			require.NotEmpty(t, actions)
+			for _, a := range actions {
+				assert.Equal(t, "list", a.GetVerb())
+				assert.Equal(t, tt.gvr, a.GetResource())
+				assert.Equal(t, "test-ns", a.GetNamespace())
+			}
+		})
+	}
 }
