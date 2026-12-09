@@ -108,8 +108,8 @@ KubeCloudScaler can manage various types of Kubernetes workload resources. By de
 | `hpas` | Horizontal Pod Autoscalers |
 | `github-ars` | GitHub AutoScalingRunnerSets |
 | `scaledobjects` | KEDA ScaledObjects (use this for KEDA-managed Deployments/StatefulSets) |
-| `clickhouse-installations` | Altinity `ClickHouseInstallation` (`clickhouse.altinity.com/v1`), stopped through `spec.stop`; see [ClickHouse installations](#clickhouse-installations-altinity) |
-| `clickhouse-keeper-installations` | Altinity `ClickHouseKeeperInstallation` (`clickhouse-keeper.altinity.com/v1`), stopped through `spec.stop` |
+| `altinity-clickhouse-installations` | Altinity `ClickHouseInstallation` (`clickhouse.altinity.com/v1`), stopped through `spec.stop`; see [ClickHouse installations](#clickhouse-installations-altinity) |
+| `altinity-clickhouse-keeper-installations` | Altinity `ClickHouseKeeperInstallation` (`clickhouse-keeper.altinity.com/v1`), stopped through `spec.stop` |
 
 > [!WARNING]
 > Do not target `deployments` or `statefulsets` directly when an autoscaler (HPA or KEDA `ScaledObject`) manages the same workload — the controllers fight over `.spec.replicas` and the workload never stabilizes:
@@ -242,7 +242,7 @@ resource.customizations.ignoreDifferences.all: |
 
 ## ClickHouse installations (Altinity)
 
-The `clickhouse-installations` and `clickhouse-keeper-installations` types stop and start the custom resources of the [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) (0.25.0 and later) through their native `spec.stop` field. A stopped installation has every StatefulSet at 0 replicas and keeps its PVCs; a started one gets its pods back on the same PVCs.
+The `altinity-clickhouse-installations` and `altinity-clickhouse-keeper-installations` types stop and start the custom resources of the [Altinity clickhouse-operator](https://github.com/Altinity/clickhouse-operator) (0.25.0 and later) through their native `spec.stop` field. A stopped installation has every StatefulSet at 0 replicas and keeps its PVCs; a started one gets its pods back on the same PVCs.
 
 Do not select the operator's StatefulSets with the `statefulsets` type: the operator puts the replicas back on its next reconcile of the CR.
 
@@ -269,7 +269,7 @@ metadata:
 spec:
   resources:
     types:
-      - clickhouse-installations
+      - altinity-clickhouse-installations
     names:
       - analytics
   config:
@@ -294,7 +294,7 @@ metadata:
 spec:
   resources:
     types:
-      - clickhouse-keeper-installations
+      - altinity-clickhouse-keeper-installations
     names:
       - analytics-keeper
   config:

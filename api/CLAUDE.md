@@ -40,7 +40,7 @@ Shared types live in `api/common/` (periods, resources, status).
 
 Use valid `common.ResourceKind` constants (defined in `api/common/resources_type.go`):
 - K8s: `common.ResourceDeployments`, `common.ResourceStatefulSets`, `common.ResourceCronJobs`, `common.ResourceHPA`, `common.ResourceGithubARS`, `common.ResourceScaledObjects`, `common.ResourceCNPGClusters`,
-  `common.ResourceClickHouseInstallations`, `common.ResourceClickHouseKeeperInstallations`
+  `common.ResourceAltinityClickHouseInstallations`, `common.ResourceAltinityClickHouseKeeperInstallations`
 - GCP: only `common.ResourceVMInstances` (`"vm-instances"`)
 - Do NOT use arbitrary strings like `"instance"`, `"disk"`
 

@@ -38,10 +38,10 @@ func NewResource(ctx context.Context, resourceName string, config Config, logger
 		return newScaledObjectsResource(ctx, config)
 	case "cnpg-clusters":
 		return newCNPGClustersResource(ctx, config)
-	case "clickhouse-installations":
-		return newClickHouseInstallationsResource(ctx, config)
-	case "clickhouse-keeper-installations":
-		return newClickHouseKeeperInstallationsResource(ctx, config)
+	case "altinity-clickhouse-installations":
+		return newAltinityClickHouseInstallationsResource(ctx, config)
+	case "altinity-clickhouse-keeper-installations":
+		return newAltinityClickHouseKeeperInstallationsResource(ctx, config)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrResourceNotFound, resourceName)
 	}
@@ -131,26 +131,26 @@ func newCNPGClustersResource(ctx context.Context, config Config) (Resource, erro
 	return resource, nil
 }
 
-// newClickHouseInstallationsResource creates a new clickhouse-installations resource
-func newClickHouseInstallationsResource(ctx context.Context, config Config) (Resource, error) {
+// newAltinityClickHouseInstallationsResource creates a new altinity-clickhouse-installations resource
+func newAltinityClickHouseInstallationsResource(ctx context.Context, config Config) (Resource, error) {
 	if config.K8s == nil {
-		return nil, fmt.Errorf("K8s config is required for clickhouse-installations resource")
+		return nil, fmt.Errorf("K8s config is required for altinity-clickhouse-installations resource")
 	}
 	resource, err := clickhouse.NewInstallations(ctx, config.K8s)
 	if err != nil {
-		return nil, fmt.Errorf("error creating clickhouse-installations resource: %w", err)
+		return nil, fmt.Errorf("error creating altinity-clickhouse-installations resource: %w", err)
 	}
 	return resource, nil
 }
 
-// newClickHouseKeeperInstallationsResource creates a new clickhouse-keeper-installations resource
-func newClickHouseKeeperInstallationsResource(ctx context.Context, config Config) (Resource, error) {
+// newAltinityClickHouseKeeperInstallationsResource creates a new altinity-clickhouse-keeper-installations resource
+func newAltinityClickHouseKeeperInstallationsResource(ctx context.Context, config Config) (Resource, error) {
 	if config.K8s == nil {
-		return nil, fmt.Errorf("K8s config is required for clickhouse-keeper-installations resource")
+		return nil, fmt.Errorf("K8s config is required for altinity-clickhouse-keeper-installations resource")
 	}
 	resource, err := clickhouse.NewKeeperInstallations(ctx, config.K8s)
 	if err != nil {
-		return nil, fmt.Errorf("error creating clickhouse-keeper-installations resource: %w", err)
+		return nil, fmt.Errorf("error creating altinity-clickhouse-keeper-installations resource: %w", err)
 	}
 	return resource, nil
 }

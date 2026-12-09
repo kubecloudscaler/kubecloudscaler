@@ -11,8 +11,8 @@ Scales Kubernetes workloads based on time periods.
 - GitHub AutoScalingRunnerSets
 - KEDA ScaledObjects (`common.ResourceScaledObjects`)
 - CloudNativePG Clusters (`common.ResourceCNPGClusters`)
-- Altinity ClickHouse installations (`common.ResourceClickHouseInstallations`)
-- Altinity ClickHouse Keeper installations (`common.ResourceClickHouseKeeperInstallations`)
+- Altinity ClickHouse installations (`common.ResourceAltinityClickHouseInstallations`)
+- Altinity ClickHouse Keeper installations (`common.ResourceAltinityClickHouseKeeperInstallations`)
 
 ## Handler Chain
 

@@ -19,8 +19,8 @@ var availableResources = []string{
 	"github-ars",
 	"scaledobjects",
 	"cnpg-clusters",
-	"clickhouse-installations",
-	"clickhouse-keeper-installations",
+	"altinity-clickhouse-installations",
+	"altinity-clickhouse-keeper-installations",
 }
 
 // GetAvailableResources returns a copy of the available resource types for scaling.

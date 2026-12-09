@@ -59,8 +59,8 @@ func TestNewResource_K8sResourcesWithNilK8sConfig(t *testing.T) {
 		"github-ars",
 		"scaledobjects",
 		"cnpg-clusters",
-		"clickhouse-installations",
-		"clickhouse-keeper-installations",
+		"altinity-clickhouse-installations",
+		"altinity-clickhouse-keeper-installations",
 	}
 
 	for _, resourceName := range k8sResources {
@@ -111,8 +111,8 @@ func TestGetAvailableResources(t *testing.T) {
 		"github-ars",
 		"scaledobjects",
 		"cnpg-clusters",
-		"clickhouse-installations",
-		"clickhouse-keeper-installations",
+		"altinity-clickhouse-installations",
+		"altinity-clickhouse-keeper-installations",
 	}
 
 	assert.ElementsMatch(t, expected, resources)
@@ -132,8 +132,8 @@ func TestGetAvailableResources_ReturnsDefensiveCopy(t *testing.T) {
 func TestResourceKinds_AC18_ClickHouseConstants(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "clickhouse-installations", string(common.ResourceClickHouseInstallations))
-	assert.Equal(t, "clickhouse-keeper-installations", string(common.ResourceClickHouseKeeperInstallations))
+	assert.Equal(t, "altinity-clickhouse-installations", string(common.ResourceAltinityClickHouseInstallations))
+	assert.Equal(t, "altinity-clickhouse-keeper-installations", string(common.ResourceAltinityClickHouseKeeperInstallations))
 }
 
 func TestNewResource_AC18_ClickHouseTypesTargetTheirGVR(t *testing.T) {
@@ -150,8 +150,8 @@ func TestNewResource_AC18_ClickHouseTypesTargetTheirGVR(t *testing.T) {
 		resourceName string
 		gvr          schema.GroupVersionResource
 	}{
-		{resourceName: "clickhouse-installations", gvr: chiGVR},
-		{resourceName: "clickhouse-keeper-installations", gvr: chkGVR},
+		{resourceName: "altinity-clickhouse-installations", gvr: chiGVR},
+		{resourceName: "altinity-clickhouse-keeper-installations", gvr: chkGVR},
 	}
 
 	for _, tt := range tests {

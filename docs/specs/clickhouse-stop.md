@@ -18,8 +18,8 @@ Two new K8s resource types, both built on one strategy:
 
 | Type (`resources.types`) | Kind | Group / version | Resource |
 |---|---|---|---|
-| `clickhouse-installations` | `ClickHouseInstallation` | `clickhouse.altinity.com/v1` | `clickhouseinstallations` |
-| `clickhouse-keeper-installations` | `ClickHouseKeeperInstallation` | `clickhouse-keeper.altinity.com/v1` | `clickhousekeeperinstallations` |
+| `altinity-clickhouse-installations` | `ClickHouseInstallation` | `clickhouse.altinity.com/v1` | `clickhouseinstallations` |
+| `altinity-clickhouse-keeper-installations` | `ClickHouseKeeperInstallation` | `clickhouse-keeper.altinity.com/v1` | `clickhousekeeperinstallations` |
 
 Supported operator versions: 0.25.0 and later.
 - The scaler only ever writes `"1"`, `"0"`, or a value that was already on the object.

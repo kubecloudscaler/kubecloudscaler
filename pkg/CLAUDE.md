@@ -17,7 +17,7 @@ Period activation logic:
 Resource scaling factory:
 - `resources.NewResource(ctx, name, config, logger)` - Factory creating typed resource handlers
 - Each handler implements `SetState(ctx)` for scaling operations
-- Types: deployments, statefulsets, cronjobs, github-ars, hpa, vm-instances, scaledobjects, cnpg-clusters, clickhouse-installations, clickhouse-keeper-installations
+- Types: deployments, statefulsets, cronjobs, github-ars, hpa, vm-instances, scaledobjects, cnpg-clusters, altinity-clickhouse-installations, altinity-clickhouse-keeper-installations
 
 ## Guidelines
 

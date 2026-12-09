@@ -195,10 +195,10 @@ var _ = Describe("ScalingHandler", func() {
 
 				Expect(reconCtx.FailedResults).To(BeEmpty())
 			},
-			Entry("AC19 deployments with clickhouse-installations",
-				[]common.ResourceKind{common.ResourceDeployments, common.ResourceClickHouseInstallations}),
-			Entry("AC19 scaledobjects with clickhouse-keeper-installations",
-				[]common.ResourceKind{common.ResourceScaledObjects, common.ResourceClickHouseKeeperInstallations}),
+			Entry("AC19 deployments with altinity-clickhouse-installations",
+				[]common.ResourceKind{common.ResourceDeployments, common.ResourceAltinityClickHouseInstallations}),
+			Entry("AC19 scaledobjects with altinity-clickhouse-keeper-installations",
+				[]common.ResourceKind{common.ResourceScaledObjects, common.ResourceAltinityClickHouseKeeperInstallations}),
 		)
 
 		It("AC19 control: deployments with scaledobjects is still rejected", func() {
@@ -239,12 +239,12 @@ var _ = Describe("ScalingHandler", func() {
 					Spec:      &common.RecurringPeriod{Timezone: ptr.To("UTC")},
 				},
 			}}
-			scaler.Spec.Resources.Types = []common.ResourceKind{common.ResourceClickHouseInstallations, common.ResourceDeployments}
+			scaler.Spec.Resources.Types = []common.ResourceKind{common.ResourceAltinityClickHouseInstallations, common.ResourceDeployments}
 
 			Expect(handler.Execute(reconCtx)).To(Succeed())
 
 			Expect(reconCtx.FailedResults).To(HaveLen(1))
-			Expect(reconCtx.FailedResults[0].Kind).To(Equal(string(common.ResourceClickHouseInstallations)))
+			Expect(reconCtx.FailedResults[0].Kind).To(Equal(string(common.ResourceAltinityClickHouseInstallations)))
 			Expect(reconCtx.FailedResults[0].Name).To(Equal("N/A"))
 			Expect(reconCtx.FailedResults[0].Reason).ToNot(BeEmpty())
 			Expect(reconCtx.SuccessResults).To(ContainElement(HaveField("Name", "web")))
