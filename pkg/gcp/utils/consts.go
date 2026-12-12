@@ -1,6 +1,8 @@
 // Package utils provides constants for GCP resource management in the kubecloudscaler project.
 package utils
 
+import "time"
+
 // GCP-specific constants.
 const (
 	// DefaultResource is the default GCP resource type for scaling.
@@ -17,8 +19,8 @@ const (
 	// InstanceStarting is the GCP instance starting state.
 	InstanceStarting = "STARTING"
 
-	// OperationTimeoutMinutes is the timeout for GCP zone operation polling.
-	OperationTimeoutMinutes = 5
-	// OperationCheckIntervalSeconds is the polling interval for GCP zone operations.
-	OperationCheckIntervalSeconds = 10
+	// operationTimeout is the timeout for GCP zone operation polling.
+	operationTimeout = 5 * time.Minute
+	// operationCheckInterval is the polling interval for GCP zone operations.
+	operationCheckInterval = 10 * time.Second
 )

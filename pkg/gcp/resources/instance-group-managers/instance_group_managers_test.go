@@ -151,7 +151,7 @@ var _ = Describe("InstanceGroupManagers", func() {
 			// MIG-stopped instances report "STOPPED", not "TERMINATED" (which is the plain instances.stop value).
 			It("should return MIG stopped state", func() {
 				state := igm.getDesiredState()
-				Expect(state).To(Equal(migInstanceStopped))
+				Expect(state).To(Equal(utils.InstanceMIGStopped))
 			})
 		})
 
@@ -173,7 +173,7 @@ var _ = Describe("InstanceGroupManagers", func() {
 
 			It("should return MIG stopped state", func() {
 				state := igm.getDesiredState()
-				Expect(state).To(Equal(migInstanceStopped))
+				Expect(state).To(Equal(utils.InstanceMIGStopped))
 			})
 		})
 
@@ -255,20 +255,20 @@ var _ = Describe("InstanceGroupManagers", func() {
 
 		It("should return false when instance status does not match desired state", func() {
 			inst := &computepb.ManagedInstance{InstanceStatus: ptr.To(utils.InstanceRunning)}
-			Expect(isManagedInstanceInDesiredState(inst, migInstanceStopped)).To(BeFalse())
+			Expect(isManagedInstanceInDesiredState(inst, utils.InstanceMIGStopped)).To(BeFalse())
 		})
 
 		// Regression: instanceGroupManagers.stopInstances yields "STOPPED" (not "TERMINATED").
 		// Using gcpUtils.InstanceStopped ("TERMINATED") would cause every reconcile to re-issue
 		// StopInstances against already-stopped instances.
 		It("should return true when MIG instance is STOPPED and desired state is STOPPED", func() {
-			inst := &computepb.ManagedInstance{InstanceStatus: ptr.To(migInstanceStopped)}
-			Expect(isManagedInstanceInDesiredState(inst, migInstanceStopped)).To(BeTrue())
+			inst := &computepb.ManagedInstance{InstanceStatus: ptr.To(utils.InstanceMIGStopped)}
+			Expect(isManagedInstanceInDesiredState(inst, utils.InstanceMIGStopped)).To(BeTrue())
 		})
 
 		It("should treat TERMINATED as already stopped when desired is STOPPED", func() {
 			inst := &computepb.ManagedInstance{InstanceStatus: ptr.To(utils.InstanceStopped)}
-			Expect(isManagedInstanceInDesiredState(inst, migInstanceStopped)).To(BeTrue())
+			Expect(isManagedInstanceInDesiredState(inst, utils.InstanceMIGStopped)).To(BeTrue())
 		})
 	})
 
@@ -277,9 +277,9 @@ var _ = Describe("InstanceGroupManagers", func() {
 			instances := []*computepb.ManagedInstance{
 				{Instance: ptr.To("url/a"), CurrentAction: ptr.To("NONE"), InstanceStatus: ptr.To(utils.InstanceRunning)},
 				{Instance: ptr.To("url/b"), CurrentAction: ptr.To("STOPPING"), InstanceStatus: ptr.To(utils.InstanceRunning)},
-				{Instance: ptr.To("url/c"), CurrentAction: ptr.To("NONE"), InstanceStatus: ptr.To(migInstanceStopped)},
+				{Instance: ptr.To("url/c"), CurrentAction: ptr.To("NONE"), InstanceStatus: ptr.To(utils.InstanceMIGStopped)},
 			}
-			toChange, skipped := planMIGInstanceChanges(instances, migInstanceStopped)
+			toChange, skipped := planMIGInstanceChanges(instances, utils.InstanceMIGStopped)
 			Expect(toChange).To(Equal([]string{"url/a"}))
 			Expect(skipped).To(Equal(1))
 		})

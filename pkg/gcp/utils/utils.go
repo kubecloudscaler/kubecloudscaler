@@ -199,26 +199,22 @@ func GetMIGNamesFromInstanceLabels(
 	}
 
 	result := MIGDiscoveryResult{MatchedInstances: len(instances)}
-	seen := make(map[string]struct{})
+	seen := make(map[MIGRef]struct{})
 	for _, inst := range instances {
 		value, hasCreatedBy := createdByValue(inst)
-		if !hasCreatedBy {
+		ref, isZonal := parseMIGRefFromURL(value)
+		switch {
+		case !hasCreatedBy:
 			result.SkippedStandalone++
-			continue
-		}
-		ref, ok := parseMIGRefFromURL(value)
-		if !ok {
-			if isMIGResourceURL(value) {
-				result.SkippedRegional++
-			} else {
-				result.SkippedStandalone++
+		case isZonal:
+			if _, exists := seen[ref]; !exists {
+				seen[ref] = struct{}{}
+				result.Refs = append(result.Refs, ref)
 			}
-			continue
-		}
-		key := ref.Zone + "/" + ref.Name
-		if _, exists := seen[key]; !exists {
-			seen[key] = struct{}{}
-			result.Refs = append(result.Refs, ref)
+		case isMIGResourceURL(value):
+			result.SkippedRegional++
+		default:
+			result.SkippedStandalone++
 		}
 	}
 	return result, nil
@@ -241,15 +237,6 @@ func createdByValue(inst *computepb.Instance) (string, bool) {
 // (zonal or regional).
 func isMIGResourceURL(url string) bool {
 	return strings.Contains(url, "/instanceGroupManagers/")
-}
-
-// parseMIGRefFromCreatedBy reads created-by and extracts a zonal MIGRef when possible.
-func parseMIGRefFromCreatedBy(inst *computepb.Instance) (MIGRef, bool) {
-	value, ok := createdByValue(inst)
-	if !ok {
-		return MIGRef{}, false
-	}
-	return parseMIGRefFromURL(value)
 }
 
 // parseMIGRefFromURL extracts zone and MIG name from a GCP resource path of the form:

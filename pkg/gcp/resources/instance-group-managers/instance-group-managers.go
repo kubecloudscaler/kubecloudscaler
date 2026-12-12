@@ -21,18 +21,7 @@ const (
 
 	// managedInstanceActionNone is the CurrentAction value when the MIG has no pending work on an instance.
 	managedInstanceActionNone = "NONE"
-
-	// migInstanceStopped is the ManagedInstance.InstanceStatus value after instanceGroupManagers.stopInstances.
-	// This is distinct from gcpUtils.InstanceStopped ("TERMINATED") which is the Instance.Status value
-	// produced by plain instances.stop. The ManagedInstance proto uses a separate enum where
-	// stopInstances yields "STOPPED", not "TERMINATED".
-	migInstanceStopped = gcpUtils.InstanceMIGStopped
 )
-
-type migTarget struct {
-	name string
-	zone string
-}
 
 // SetState stops or starts all managed instances in the selected MIGs based on the current period.
 //
@@ -53,7 +42,7 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 
 	desiredState := c.getDesiredState()
 
-	var targets []migTarget
+	var targets []gcpUtils.MIGRef
 	if c.Config.LabelSelector != nil {
 		discovery, err := gcpUtils.GetMIGNamesFromInstanceLabels(
 			ctx, c.Config.Client, c.Config.ProjectID, zones, c.Config.LabelSelector,
@@ -76,14 +65,11 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 			}
 			failed = append(failed, common.ScalerStatusFailed{
 				Kind:   migKind,
-				Name:   "",
 				Reason: comment,
 			})
 			return success, failed, nil
 		}
-		for _, ref := range discovery.Refs {
-			targets = append(targets, migTarget{name: ref.Name, zone: ref.Zone})
-		}
+		targets = discovery.Refs
 	} else {
 		// List MIGs in every zone before mutating any, so a mid-loop list error
 		// cannot drop already-applied successes from the status.
@@ -93,13 +79,13 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 				return success, failed, fmt.Errorf("failed to list instance group managers in zone %q: %w", zone, err)
 			}
 			for _, mig := range migs {
-				targets = append(targets, migTarget{name: mig.GetName(), zone: zone})
+				targets = append(targets, gcpUtils.MIGRef{Name: mig.GetName(), Zone: zone})
 			}
 		}
 		if len(c.Config.Names) > 0 {
 			foundNames := make(map[string]struct{}, len(targets))
 			for _, t := range targets {
-				foundNames[t.name] = struct{}{}
+				foundNames[t.Name] = struct{}{}
 			}
 			for _, name := range c.Config.Names {
 				if _, ok := foundNames[name]; !ok {
@@ -119,7 +105,6 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 	if len(targets) == 0 && len(failed) == 0 {
 		success = append(success, common.ScalerStatusSuccess{
 			Kind:    migKind,
-			Name:    "",
 			Comment: "No instance group managers found",
 		})
 		if c.Logger != nil {
@@ -129,7 +114,7 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 	}
 
 	for _, t := range targets {
-		migSuccess, migFailed := c.processMIGByName(ctx, t.name, t.zone, desiredState)
+		migSuccess, migFailed := c.processMIGByName(ctx, t.Name, t.Zone, desiredState)
 		success = append(success, migSuccess...)
 		failed = append(failed, migFailed...)
 	}
@@ -293,60 +278,43 @@ func (c *InstanceGroupManagers) listManagedInstances(
 }
 
 // applyMIGState calls StopInstances or StartInstances on the MIG for the given instance URLs.
+// stopInstances makes the MIG autohealer stand down and preserves boot disks
+// (unlike a plain instances.stop which triggers RECREATING).
 func (c *InstanceGroupManagers) applyMIGState(
 	ctx context.Context,
 	migName, zone, desiredState string,
 	instances []string,
 ) error {
+	var (
+		op     *compute.Operation
+		err    error
+		action string
+	)
 	switch desiredState {
 	case gcpUtils.InstanceRunning:
-		return c.startMIGInstances(ctx, migName, zone, instances)
-	case migInstanceStopped:
-		return c.stopMIGInstances(ctx, migName, zone, instances)
-	default:
-		return fmt.Errorf("unknown desired state: %s", desiredState)
-	}
-}
-
-// stopMIGInstances calls instanceGroupManagers.stopInstances. The MIG autohealer stands down
-// and boot disks are preserved (unlike a plain instances.stop which triggers RECREATING).
-func (c *InstanceGroupManagers) stopMIGInstances(
-	ctx context.Context,
-	migName, zone string,
-	instances []string,
-) error {
-	op, err := c.Config.Client.InstanceGroupManagers.StopInstances(
-		ctx,
-		&computepb.StopInstancesInstanceGroupManagerRequest{
-			InstanceGroupManager: migName,
-			Project:              c.Config.ProjectID,
-			Zone:                 zone,
-			InstanceGroupManagersStopInstancesRequestResource: &computepb.InstanceGroupManagersStopInstancesRequest{
-				Instances: instances,
-			},
-		},
-	)
-	return c.finalizeIGMMutation(ctx, op, zone, migName, "stop", "compute.instanceGroupManagers.stopInstances", err)
-}
-
-// startMIGInstances calls instanceGroupManagers.startInstances.
-func (c *InstanceGroupManagers) startMIGInstances(
-	ctx context.Context,
-	migName, zone string,
-	instances []string,
-) error {
-	op, err := c.Config.Client.InstanceGroupManagers.StartInstances(
-		ctx,
-		&computepb.StartInstancesInstanceGroupManagerRequest{
+		action = "start"
+		op, err = c.Config.Client.InstanceGroupManagers.StartInstances(ctx, &computepb.StartInstancesInstanceGroupManagerRequest{
 			InstanceGroupManager: migName,
 			Project:              c.Config.ProjectID,
 			Zone:                 zone,
 			InstanceGroupManagersStartInstancesRequestResource: &computepb.InstanceGroupManagersStartInstancesRequest{
 				Instances: instances,
 			},
-		},
-	)
-	return c.finalizeIGMMutation(ctx, op, zone, migName, "start", "compute.instanceGroupManagers.startInstances", err)
+		})
+	case gcpUtils.InstanceMIGStopped:
+		action = "stop"
+		op, err = c.Config.Client.InstanceGroupManagers.StopInstances(ctx, &computepb.StopInstancesInstanceGroupManagerRequest{
+			InstanceGroupManager: migName,
+			Project:              c.Config.ProjectID,
+			Zone:                 zone,
+			InstanceGroupManagersStopInstancesRequestResource: &computepb.InstanceGroupManagersStopInstancesRequest{
+				Instances: instances,
+			},
+		})
+	default:
+		return fmt.Errorf("unknown desired state: %s", desiredState)
+	}
+	return c.finalizeIGMMutation(ctx, op, zone, migName, action, "compute.instanceGroupManagers."+action+"Instances", err)
 }
 
 func (c *InstanceGroupManagers) finalizeIGMMutation(
@@ -377,12 +345,12 @@ func (c *InstanceGroupManagers) finalizeIGMMutation(
 }
 
 // getDesiredState determines the desired state based on the current period.
-// Uses migInstanceStopped ("STOPPED") — not gcpUtils.InstanceStopped ("TERMINATED") — because
+// Uses gcpUtils.InstanceMIGStopped ("STOPPED") — not gcpUtils.InstanceStopped ("TERMINATED") — because
 // ManagedInstance.InstanceStatus uses a distinct proto enum from Instance.Status.
 // When Period is nil, DefaultPeriodType (and restoreOnDelete / no-action flows) drives the fallback
 // via GetDesiredState, same as vm-instances.
 func (c *InstanceGroupManagers) getDesiredState() string {
-	return gcpUtils.GetDesiredState(c.Period, c.Config.DefaultPeriodType, migInstanceStopped)
+	return gcpUtils.GetDesiredState(c.Period, c.Config.DefaultPeriodType, gcpUtils.InstanceMIGStopped)
 }
 
 // isManagedInstanceTransitioning returns true when the MIG has a pending action on the instance.
@@ -397,8 +365,8 @@ func isManagedInstanceTransitioning(inst *computepb.ManagedInstance) bool {
 // does not re-issue stopInstances every reconcile.
 func isManagedInstanceInDesiredState(inst *computepb.ManagedInstance, desiredState string) bool {
 	status := inst.GetInstanceStatus()
-	if desiredState == migInstanceStopped {
-		return status == migInstanceStopped || status == gcpUtils.InstanceStopped
+	if desiredState == gcpUtils.InstanceMIGStopped {
+		return status == gcpUtils.InstanceMIGStopped || status == gcpUtils.InstanceStopped
 	}
 	return status == desiredState
 }

@@ -11,7 +11,7 @@ import (
 
 // WaitForZoneOperation polls ZoneOperations until the operation completes,
 // the polling timeout elapses, or the context is cancelled.
-// The first status check occurs after OperationCheckIntervalSeconds (not immediately).
+// The first status check occurs after operationCheckInterval (not immediately).
 func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, operationName, zone string) error {
 	if clients == nil {
 		return fmt.Errorf("clients cannot be nil")
@@ -20,16 +20,16 @@ func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, op
 		return fmt.Errorf("ZoneOperations client cannot be nil")
 	}
 
-	timer := time.NewTimer(OperationTimeoutMinutes * time.Minute)
+	timer := time.NewTimer(operationTimeout)
 	defer timer.Stop()
-	ticker := time.NewTicker(OperationCheckIntervalSeconds * time.Second)
+	ticker := time.NewTicker(operationCheckInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-timer.C:
-			return fmt.Errorf("zone operation %q in project %q zone %q timed out after %d minutes",
-				operationName, projectID, zone, OperationTimeoutMinutes)
+			return fmt.Errorf("zone operation %q in project %q zone %q timed out after %s",
+				operationName, projectID, zone, operationTimeout)
 		case <-ticker.C:
 			op, err := clients.ZoneOperations.Get(ctx, &computepb.GetZoneOperationRequest{
 				Operation: operationName,
