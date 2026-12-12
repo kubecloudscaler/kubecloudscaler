@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.1](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.12.0...v1.12.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update module google.golang.org/api to v0.318.0 ([#335](https://github.com/kubecloudscaler/kubecloudscaler/issues/335)) ([605052d](https://github.com/kubecloudscaler/kubecloudscaler/commit/605052d8789c38a3c76256cb5a54fb1e66ebe4c7))
+
 ## [1.12.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.11.0...v1.12.0) (2026-12-09)
 
 
