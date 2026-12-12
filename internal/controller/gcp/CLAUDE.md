@@ -7,7 +7,10 @@ Scales GCP resources based on time periods.
 - Compute Engine VM instances (`common.ResourceVMInstances` = `"vm-instances"`)
 - Managed Instance Groups (`common.ResourceInstanceGroupManagers` = `"instance-group-managers"`)
   - Uses `instanceGroupManagers.stopInstances`/`startInstances` (MIG-aware API)
-  - Selection by MIG name (`resources.names`); label selectors do not apply to MIGs
+  - Selection (mutually exclusive, webhook-validated):
+    - `resources.names`: explicit zonal MIG names (empty = all zonal MIGs in the region)
+    - `resources.labelSelector`: discover zonal MIGs via instance labels + `created-by` metadata (`matchLabels` only)
+  - Zonal MIGs only; regional MIGs are skipped (not mutated). `vm-instances` still skips all MIG-managed VMs (zonal and regional).
   - Do NOT use plain `instances.stop` on MIG-managed VMs — the autohealer will immediately recreate them
 - Do NOT use `"instance"`, `"disk"`, or other arbitrary strings
 
@@ -19,7 +22,7 @@ FetchHandler -> FinalizerHandler -> AuthHandler -> PeriodHandler -> ScalingHandl
 
 - **AuthHandler**: Sets up GCP authentication via service account secrets
 - **PeriodHandler**: Uses `utils.SetActivePeriod()`; handles `ErrRunOncePeriod` sentinel
-- **ScalingHandler**: Delegates to `pkg/resources/` factory for VM instance operations
+- **ScalingHandler**: Delegates to `pkg/resources/` factory for GCP resource operations (`vm-instances`, `instance-group-managers`)
 
 ## Key Patterns
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	instancegroupmanagers "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/resources/instance-group-managers"
 	vminstances "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/resources/vm-instances"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/cronjobs"
@@ -23,19 +24,19 @@ func NewResource(ctx context.Context, resourceName string, config Config, logger
 	ctx = logger.With().Str("resource-type", resourceName).Logger().WithContext(ctx)
 
 	switch resourceName {
-	case "deployments":
+	case string(common.ResourceDeployments):
 		return newDeploymentsResource(ctx, config)
-	case "statefulsets":
+	case string(common.ResourceStatefulSets):
 		return newStatefulSetsResource(ctx, config)
-	case "cronjobs":
+	case string(common.ResourceCronJobs):
 		return newCronJobsResource(ctx, config)
-	case "vm-instances":
+	case string(common.ResourceVMInstances):
 		return newVMInstancesResource(ctx, config)
-	case "instance-group-managers":
+	case string(common.ResourceInstanceGroupManagers):
 		return newInstanceGroupManagersResource(ctx, config)
-	case "github-ars":
+	case string(common.ResourceGithubARS):
 		return newGitHubARSResource(ctx, config)
-	case "scaledobjects":
+	case string(common.ResourceScaledObjects):
 		return newScaledObjectsResource(ctx, config)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrResourceNotFound, resourceName)

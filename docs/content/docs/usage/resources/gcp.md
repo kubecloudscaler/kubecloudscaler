@@ -88,7 +88,14 @@ spec:
 | `compute.instances.stop` | Always | Stop running instances |
 | `compute.zoneOperations.get` | Always | Check operation status |
 
-The predefined role `roles/compute.instanceAdmin.v1` covers all of the above. For least-privilege, create a custom role with only these five permissions.
+**Additional IAM for Managed Instance Groups** (`instance-group-managers`):
+
+| Permission | Required | Used for |
+|------------|----------|----------|
+| `compute.instanceGroupManagers.list` | Always | List MIGs and managed instances |
+| `compute.instanceGroupManagers.update` | Always | `stopInstances` / `startInstances` |
+
+The predefined role `roles/compute.instanceAdmin.v1` covers VM and MIG permissions above. For least-privilege, create a custom role with only the permissions you need.
 
 ## Supported Resource Types
 
@@ -96,11 +103,13 @@ The predefined role `roles/compute.instanceAdmin.v1` covers all of the above. Fo
 
 KubeCloudScaler can manage GCP Compute Engine VM instances. By default, it targets all VM instances in the specified project and region.
 
+Do **not** use `vm-instances` to stop/start VMs that belong to a Managed Instance Group — the MIG autohealer will recreate them. Use `instance-group-managers` instead.
+
 #### Resource Selection
 
 - **types**: Specify resource types to manage (default: `vm-instances`)
 - **names**: List specific instance names to target
-- **labelSelector**: Filter instances using GCP labels
+- **labelSelector**: Filter instances using GCP labels (`matchLabels` only)
 
 **Example targeting specific instances**:
 ```yaml
@@ -129,6 +138,48 @@ spec:
   config:
     projectId: my-project
     region: us-central1
+```
+
+### Managed Instance Groups
+
+KubeCloudScaler can period-based start/stop instances inside **zonal** Managed Instance Groups via `instanceGroupManagers.stopInstances` / `startInstances` (boot disks preserved; autohealer stands down).
+
+**Limitations**:
+- Zonal MIGs only (regional MIGs are not mutated)
+- `names` and `labelSelector` are mutually exclusive
+- `labelSelector` supports `matchLabels` only (not `matchExpressions`)
+- If a GCP autoscaler is attached to the MIG, it may recreate running capacity after a stop — disable or coordinate the autoscaler for off-hours schedules
+
+#### Resource Selection
+
+- **names**: Explicit zonal MIG names (omit or empty = all zonal MIGs in the region)
+- **labelSelector**: Discover zonal MIGs by listing instances with matching labels and reading `created-by` metadata
+
+**Example targeting MIGs by name**:
+```yaml
+spec:
+  resources:
+    types:
+      - instance-group-managers
+    names:
+      - my-zonal-mig
+  config:
+    projectId: my-project
+    region: europe-west1
+```
+
+**Example discovering MIGs via instance labels**:
+```yaml
+spec:
+  resources:
+    types:
+      - instance-group-managers
+    labelSelector:
+      matchLabels:
+        lifecyclemanager: kubecloudscaler
+  config:
+    projectId: my-project
+    region: europe-west1
 ```
 
 ## Configuration Options

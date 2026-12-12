@@ -26,7 +26,7 @@ const (
 type Resources struct {
 	// Types of resources
 	// K8s: deployments, statefulsets, ... (default: deployments)
-	// GCP: VM-instances, ... (default: vm-instances)
+	// GCP: vm-instances, instance-group-managers (default: vm-instances)
 	Types []ResourceKind `json:"types,omitempty"`
 	// Names of resources to manage
 	Names []string `json:"names,omitempty"`

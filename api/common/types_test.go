@@ -19,7 +19,9 @@ func TestResourceKind_Constants(t *testing.T) {
 		{name: "cronjobs", kind: ResourceCronJobs, expected: "cronjobs"},
 		{name: "github-ars", kind: ResourceGithubARS, expected: "github-ars"},
 		{name: "hpa", kind: ResourceHPA, expected: "hpa"},
+		{name: "scaledobjects", kind: ResourceScaledObjects, expected: "scaledobjects"},
 		{name: "vm-instances", kind: ResourceVMInstances, expected: "vm-instances"},
+		{name: "instance-group-managers", kind: ResourceInstanceGroupManagers, expected: "instance-group-managers"},
 	}
 
 	for _, tc := range tests {
@@ -41,7 +43,9 @@ func TestResourceKind_AllConstantsAreLowercase(t *testing.T) {
 		ResourceCronJobs,
 		ResourceGithubARS,
 		ResourceHPA,
+		ResourceScaledObjects,
 		ResourceVMInstances,
+		ResourceInstanceGroupManagers,
 	}
 
 	for _, kind := range allKinds {
@@ -67,7 +71,9 @@ func TestResourceKind_UniqueValues(t *testing.T) {
 		ResourceCronJobs,
 		ResourceGithubARS,
 		ResourceHPA,
+		ResourceScaledObjects,
 		ResourceVMInstances,
+		ResourceInstanceGroupManagers,
 	}
 
 	seen := make(map[ResourceKind]bool)

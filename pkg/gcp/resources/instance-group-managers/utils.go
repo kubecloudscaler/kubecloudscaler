@@ -11,6 +11,8 @@ import (
 )
 
 // New creates a new InstanceGroupManagers resource handler.
+// names and labelSelector are mutually exclusive: use names for explicit MIG selection,
+// or labelSelector for instance-label-based zonal MIG discovery (not both).
 func New(ctx context.Context, config *gcpUtils.Config) (*InstanceGroupManagers, error) {
 	if config == nil {
 		return nil, fmt.Errorf("config cannot be nil")

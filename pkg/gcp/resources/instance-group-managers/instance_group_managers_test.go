@@ -226,6 +226,11 @@ var _ = Describe("InstanceGroupManagers", func() {
 			Expect(isManagedInstanceTransitioning(inst)).To(BeFalse())
 		})
 
+		It("should return false when CurrentAction is empty", func() {
+			inst := &computepb.ManagedInstance{CurrentAction: ptr.To("")}
+			Expect(isManagedInstanceTransitioning(inst)).To(BeFalse())
+		})
+
 		It("should return true when CurrentAction is CREATING", func() {
 			inst := &computepb.ManagedInstance{CurrentAction: ptr.To("CREATING")}
 			Expect(isManagedInstanceTransitioning(inst)).To(BeTrue())
@@ -233,6 +238,11 @@ var _ = Describe("InstanceGroupManagers", func() {
 
 		It("should return true when CurrentAction is RECREATING", func() {
 			inst := &computepb.ManagedInstance{CurrentAction: ptr.To("RECREATING")}
+			Expect(isManagedInstanceTransitioning(inst)).To(BeTrue())
+		})
+
+		It("should return true when CurrentAction is DELETING", func() {
+			inst := &computepb.ManagedInstance{CurrentAction: ptr.To("DELETING")}
 			Expect(isManagedInstanceTransitioning(inst)).To(BeTrue())
 		})
 	})
@@ -254,6 +264,38 @@ var _ = Describe("InstanceGroupManagers", func() {
 		It("should return true when MIG instance is STOPPED and desired state is STOPPED", func() {
 			inst := &computepb.ManagedInstance{InstanceStatus: ptr.To(migInstanceStopped)}
 			Expect(isManagedInstanceInDesiredState(inst, migInstanceStopped)).To(BeTrue())
+		})
+
+		It("should treat TERMINATED as already stopped when desired is STOPPED", func() {
+			inst := &computepb.ManagedInstance{InstanceStatus: ptr.To(utils.InstanceStopped)}
+			Expect(isManagedInstanceInDesiredState(inst, migInstanceStopped)).To(BeTrue())
+		})
+	})
+
+	Describe("planMIGInstanceChanges", func() {
+		It("should collect only non-transitioning mismatched instances", func() {
+			instances := []*computepb.ManagedInstance{
+				{Instance: ptr.To("url/a"), CurrentAction: ptr.To("NONE"), InstanceStatus: ptr.To(utils.InstanceRunning)},
+				{Instance: ptr.To("url/b"), CurrentAction: ptr.To("STOPPING"), InstanceStatus: ptr.To(utils.InstanceRunning)},
+				{Instance: ptr.To("url/c"), CurrentAction: ptr.To("NONE"), InstanceStatus: ptr.To(migInstanceStopped)},
+			}
+			toChange, skipped := planMIGInstanceChanges(instances, migInstanceStopped)
+			Expect(toChange).To(Equal([]string{"url/a"}))
+			Expect(skipped).To(Equal(1))
+		})
+	})
+
+	Describe("migNoChangeComment", func() {
+		It("should describe empty MIGs", func() {
+			Expect(migNoChangeComment(0, 0)).To(Equal("MIG has no managed instances"))
+		})
+
+		It("should describe transitioning skips", func() {
+			Expect(migNoChangeComment(2, 2)).To(Equal("2 instance(s) still transitioning; none ready to change"))
+		})
+
+		It("should describe already desired", func() {
+			Expect(migNoChangeComment(2, 0)).To(Equal("All instances are already in the desired state"))
 		})
 	})
 

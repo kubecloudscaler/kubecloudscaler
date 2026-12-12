@@ -1,8 +1,9 @@
-// Package instancegroupmanagers provides MIG scaling functionality for GCP resources.
+// Package instancegroupmanagers provides period-based start/stop of MIG-managed instances.
 package instancegroupmanagers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -15,6 +16,9 @@ import (
 )
 
 const (
+	// migKind is the ScalerStatus Kind for Managed Instance Groups.
+	migKind = "InstanceGroupManager"
+
 	// managedInstanceActionNone is the CurrentAction value when the MIG has no pending work on an instance.
 	managedInstanceActionNone = "NONE"
 
@@ -22,15 +26,22 @@ const (
 	// This is distinct from gcpUtils.InstanceStopped ("TERMINATED") which is the Instance.Status value
 	// produced by plain instances.stop. The ManagedInstance proto uses a separate enum where
 	// stopInstances yields "STOPPED", not "TERMINATED".
-	migInstanceStopped = "STOPPED"
+	migInstanceStopped = gcpUtils.InstanceMIGStopped
 )
+
+type migTarget struct {
+	name string
+	zone string
+}
 
 // SetState stops or starts all managed instances in the selected MIGs based on the current period.
 //
 // Selection strategy (mutually exclusive):
 //   - LabelSelector set: discover MIG names by reading the created-by metadata of instances
-//     that match the selector; the MIG-aware stop/start API is still used.
+//     that match the selector (matchLabels only); the MIG-aware stop/start API is still used.
 //   - Names set (or neither): enumerate zone-level MIGs, filtered by name when Names is non-empty.
+//
+// Only zonal MIGs are supported. Regional MIGs are not mutated.
 func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	success := make([]common.ScalerStatusSuccess, 0)
 	failed := make([]common.ScalerStatusFailed, 0)
@@ -41,42 +52,86 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 	}
 
 	desiredState := c.getDesiredState()
-	found := false
 
+	var targets []migTarget
 	if c.Config.LabelSelector != nil {
-		refs, err := gcpUtils.GetMIGNamesFromInstanceLabels(
+		discovery, err := gcpUtils.GetMIGNamesFromInstanceLabels(
 			ctx, c.Config.Client, c.Config.ProjectID, zones, c.Config.LabelSelector,
 		)
 		if err != nil {
 			return success, failed, fmt.Errorf("failed to discover MIGs from instance labels: %w", err)
 		}
-		for _, ref := range refs {
-			found = true
-			migSuccess, migFailed := c.processMIGByName(ctx, ref.Name, ref.Zone, desiredState)
-			success = append(success, migSuccess...)
-			failed = append(failed, migFailed...)
+		if discovery.MatchedInstances > 0 && len(discovery.Refs) == 0 {
+			comment := fmt.Sprintf(
+				"%d labeled instance(s) matched but none belong to a zonal MIG"+
+					" (skipped standalone=%d, regional=%d); only zonal MIGs are supported",
+				discovery.MatchedInstances, discovery.SkippedStandalone, discovery.SkippedRegional,
+			)
+			if c.Logger != nil {
+				c.Logger.Warn().
+					Int("matched", discovery.MatchedInstances).
+					Int("skippedStandalone", discovery.SkippedStandalone).
+					Int("skippedRegional", discovery.SkippedRegional).
+					Msg("label discovery found no zonal MIGs")
+			}
+			failed = append(failed, common.ScalerStatusFailed{
+				Kind:   migKind,
+				Name:   "",
+				Reason: comment,
+			})
+			return success, failed, nil
+		}
+		for _, ref := range discovery.Refs {
+			targets = append(targets, migTarget{name: ref.Name, zone: ref.Zone})
 		}
 	} else {
+		// List MIGs in every zone before mutating any, so a mid-loop list error
+		// cannot drop already-applied successes from the status.
 		for _, zone := range zones {
 			migs, err := c.listMIGsInZone(ctx, zone)
 			if err != nil {
 				return success, failed, fmt.Errorf("failed to list instance group managers in zone %q: %w", zone, err)
 			}
 			for _, mig := range migs {
-				found = true
-				migSuccess, migFailed := c.processMIGByName(ctx, mig.GetName(), zone, desiredState)
-				success = append(success, migSuccess...)
-				failed = append(failed, migFailed...)
+				targets = append(targets, migTarget{name: mig.GetName(), zone: zone})
+			}
+		}
+		if len(c.Config.Names) > 0 {
+			foundNames := make(map[string]struct{}, len(targets))
+			for _, t := range targets {
+				foundNames[t.name] = struct{}{}
+			}
+			for _, name := range c.Config.Names {
+				if _, ok := foundNames[name]; !ok {
+					failed = append(failed, common.ScalerStatusFailed{
+						Kind:   migKind,
+						Name:   name,
+						Reason: "MIG not found in region (zonal MIGs only; check name/region or use a zonal MIG)",
+					})
+					if c.Logger != nil {
+						c.Logger.Warn().Str("mig", name).Msg("configured MIG name not found")
+					}
+				}
 			}
 		}
 	}
 
-	if !found {
+	if len(targets) == 0 && len(failed) == 0 {
 		success = append(success, common.ScalerStatusSuccess{
-			Kind:    "InstanceGroupManager",
+			Kind:    migKind,
 			Name:    "",
 			Comment: "No instance group managers found",
 		})
+		if c.Logger != nil {
+			c.Logger.Info().Msg("no instance group managers found")
+		}
+		return success, failed, nil
+	}
+
+	for _, t := range targets {
+		migSuccess, migFailed := c.processMIGByName(ctx, t.name, t.zone, desiredState)
+		success = append(success, migSuccess...)
+		failed = append(failed, migFailed...)
 	}
 
 	return success, failed, nil
@@ -92,7 +147,7 @@ func (c *InstanceGroupManagers) listMIGsInZone(ctx context.Context, zone string)
 	var migs []*computepb.InstanceGroupManager
 	for {
 		mig, err := it.Next()
-		if err == iterator.Done {
+		if errors.Is(err, iterator.Done) {
 			break
 		}
 		if err != nil {
@@ -124,50 +179,84 @@ func (c *InstanceGroupManagers) processMIGByName(
 	ctx context.Context,
 	migName, zone, desiredState string,
 ) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed) {
+	statusName := zone + "/" + migName
 	status := common.ScalerStatusSuccess{
-		Kind: "InstanceGroupManager",
-		Name: migName,
+		Kind: migKind,
+		Name: statusName,
 	}
 
 	instances, err := c.listManagedInstances(ctx, migName, zone)
 	if err != nil {
 		return nil, []common.ScalerStatusFailed{{
-			Kind:   "InstanceGroupManager",
-			Name:   migName,
+			Kind:   migKind,
+			Name:   statusName,
 			Reason: err.Error(),
 		}}
 	}
 
-	// Collect instance URLs that need a state change and are not currently transitioning.
-	toChange := make([]string, 0, len(instances))
+	toChange, skippedTransitioning := planMIGInstanceChanges(instances, desiredState)
+
+	if len(toChange) == 0 {
+		status.Comment = migNoChangeComment(len(instances), skippedTransitioning)
+		if skippedTransitioning > 0 && c.Logger != nil {
+			c.Logger.Info().
+				Str("mig", statusName).
+				Int("transitioning", skippedTransitioning).
+				Msg("skipping MIG instances still transitioning")
+		}
+		return []common.ScalerStatusSuccess{status}, nil
+	}
+
+	if c.Config.DryRun {
+		status.Comment = "Dry run mode"
+		if c.Logger != nil {
+			c.Logger.Info().
+				Str("mig", statusName).
+				Int("toChange", len(toChange)).
+				Msg("dry-run: would change MIG instance state")
+		}
+		return []common.ScalerStatusSuccess{status}, nil
+	}
+
+	if err := c.applyMIGState(ctx, migName, zone, desiredState, toChange); err != nil {
+		if c.Logger != nil {
+			c.Logger.Error().Err(err).Str("mig", statusName).Msg("failed to apply MIG state")
+		}
+		return nil, []common.ScalerStatusFailed{{
+			Kind:   migKind,
+			Name:   statusName,
+			Reason: err.Error(),
+		}}
+	}
+
+	return []common.ScalerStatusSuccess{status}, nil
+}
+
+// planMIGInstanceChanges returns instance URLs that need a state change and how many were skipped
+// because the MIG still has a pending CurrentAction on them.
+func planMIGInstanceChanges(instances []*computepb.ManagedInstance, desiredState string) (toChange []string, skippedTransitioning int) {
+	toChange = make([]string, 0, len(instances))
 	for _, inst := range instances {
 		if isManagedInstanceTransitioning(inst) {
+			skippedTransitioning++
 			continue
 		}
 		if !isManagedInstanceInDesiredState(inst, desiredState) {
 			toChange = append(toChange, inst.GetInstance())
 		}
 	}
+	return toChange, skippedTransitioning
+}
 
-	if len(toChange) == 0 {
-		status.Comment = "All instances are already in the desired state"
-		return []common.ScalerStatusSuccess{status}, nil
+// migNoChangeComment builds an accurate status comment when no instances are ready to change.
+func migNoChangeComment(instanceCount, skippedTransitioning int) string {
+	if instanceCount == 0 {
+		return "MIG has no managed instances"
 	}
-
-	if c.Config.DryRun {
-		status.Comment = "Dry run mode"
-		return []common.ScalerStatusSuccess{status}, nil
+	if skippedTransitioning > 0 {
+		return fmt.Sprintf("%d instance(s) still transitioning; none ready to change", skippedTransitioning)
 	}
-
-	if err := c.applyMIGState(ctx, migName, zone, desiredState, toChange); err != nil {
-		return nil, []common.ScalerStatusFailed{{
-			Kind:   "InstanceGroupManager",
-			Name:   migName,
-			Reason: err.Error(),
-		}}
-	}
-
-	return []common.ScalerStatusSuccess{status}, nil
+	return "All instances are already in the desired state"
 }
 
 // listManagedInstances returns all managed instances in a MIG.
@@ -187,7 +276,7 @@ func (c *InstanceGroupManagers) listManagedInstances(
 	var instances []*computepb.ManagedInstance
 	for {
 		inst, err := it.Next()
-		if err == iterator.Done {
+		if errors.Is(err, iterator.Done) {
 			break
 		}
 		if err != nil {
@@ -270,8 +359,19 @@ func (c *InstanceGroupManagers) finalizeIGMMutation(
 		return fmt.Errorf("failed to %s instances in MIG %q in zone %q (check %s permission): %w",
 			actionVerb, migName, zone, permissionHint, err)
 	}
+	if op == nil {
+		return fmt.Errorf("failed to %s instances in MIG %q in zone %q: nil operation returned",
+			actionVerb, migName, zone)
+	}
 	if c.Config.WaitForOperation {
 		return gcpUtils.WaitForZoneOperation(ctx, c.Config.Client, c.Config.ProjectID, op.Name(), zone)
+	}
+	if c.Logger != nil {
+		c.Logger.Info().
+			Str("mig", zone+"/"+migName).
+			Str("action", actionVerb).
+			Str("operation", op.Name()).
+			Msg("MIG mutation accepted; not waiting for operation completion (waitForOperation=false)")
 	}
 	return nil
 }
@@ -279,6 +379,8 @@ func (c *InstanceGroupManagers) finalizeIGMMutation(
 // getDesiredState determines the desired state based on the current period.
 // Uses migInstanceStopped ("STOPPED") — not gcpUtils.InstanceStopped ("TERMINATED") — because
 // ManagedInstance.InstanceStatus uses a distinct proto enum from Instance.Status.
+// When Period is nil, DefaultPeriodType (and restoreOnDelete / no-action flows) drives the fallback
+// via GetDesiredState, same as vm-instances.
 func (c *InstanceGroupManagers) getDesiredState() string {
 	return gcpUtils.GetDesiredState(c.Period, c.Config.DefaultPeriodType, migInstanceStopped)
 }
@@ -286,10 +388,17 @@ func (c *InstanceGroupManagers) getDesiredState() string {
 // isManagedInstanceTransitioning returns true when the MIG has a pending action on the instance.
 // Instances in transition should be skipped to avoid conflicting operations.
 func isManagedInstanceTransitioning(inst *computepb.ManagedInstance) bool {
-	return inst.GetCurrentAction() != managedInstanceActionNone
+	action := inst.GetCurrentAction()
+	return action != "" && action != managedInstanceActionNone
 }
 
 // isManagedInstanceInDesiredState returns true when the instance already matches desiredState.
+// When the desired state is STOPPED, TERMINATED is also accepted so a one-off status variance
+// does not re-issue stopInstances every reconcile.
 func isManagedInstanceInDesiredState(inst *computepb.ManagedInstance, desiredState string) bool {
-	return inst.GetInstanceStatus() == desiredState
+	status := inst.GetInstanceStatus()
+	if desiredState == migInstanceStopped {
+		return status == migInstanceStopped || status == gcpUtils.InstanceStopped
+	}
+	return status == desiredState
 }

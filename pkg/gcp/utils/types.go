@@ -58,6 +58,14 @@ type MIGRef struct {
 	Zone string
 }
 
+// MIGDiscoveryResult is the outcome of discovering zonal MIGs from labeled instances.
+type MIGDiscoveryResult struct {
+	Refs              []MIGRef
+	MatchedInstances  int
+	SkippedRegional   int
+	SkippedStandalone int
+}
+
 // Config defines the configuration for GCP resource management.
 type Config struct {
 	ProjectID         string                `json:"projectId,omitempty"`

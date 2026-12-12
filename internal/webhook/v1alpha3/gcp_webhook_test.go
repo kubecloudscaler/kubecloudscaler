@@ -250,6 +250,100 @@ var _ = Describe("Gcp Webhook Validation", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(warnings).To(BeNil())
 		})
+
+		It("should reject both names and labelSelector on instance-group-managers update", func() {
+			oldGcp := &kubecloudscalerv1alpha3.Gcp{
+				Spec: kubecloudscalerv1alpha3.GcpSpec{
+					Config: kubecloudscalerv1alpha3.GcpConfig{ProjectID: "my-project"},
+					Periods: []common.ScalerPeriod{
+						{
+							Type: common.PeriodTypeDown,
+							Time: common.TimePeriod{
+								Recurring: &common.RecurringPeriod{
+									Days:      []common.DayOfWeek{common.DaySaturday},
+									StartTime: "00:00",
+									EndTime:   "23:59",
+								},
+							},
+						},
+					},
+					Resources: common.Resources{
+						Types: []common.ResourceKind{common.ResourceInstanceGroupManagers},
+						Names: []string{"my-mig"},
+					},
+				},
+			}
+			newGcp := oldGcp.DeepCopy()
+			newGcp.Spec.Resources.LabelSelector = &metav1.LabelSelector{
+				MatchLabels: map[string]string{"lifecyclemanager": "kubecloudscaler"},
+			}
+
+			warnings, err := validator.ValidateUpdate(ctx, oldGcp, newGcp)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("cannot set both resources.names and resources.labelSelector"))
+			Expect(warnings).To(BeNil())
+		})
+
+		It("should accept names-only instance-group-managers on update", func() {
+			oldGcp := &kubecloudscalerv1alpha3.Gcp{
+				Spec: kubecloudscalerv1alpha3.GcpSpec{
+					Config: kubecloudscalerv1alpha3.GcpConfig{ProjectID: "my-project"},
+					Periods: []common.ScalerPeriod{
+						{
+							Type: common.PeriodTypeDown,
+							Time: common.TimePeriod{
+								Recurring: &common.RecurringPeriod{
+									Days:      []common.DayOfWeek{common.DaySaturday},
+									StartTime: "00:00",
+									EndTime:   "23:59",
+								},
+							},
+						},
+					},
+				},
+			}
+			newGcp := oldGcp.DeepCopy()
+			newGcp.Spec.Resources = common.Resources{
+				Types: []common.ResourceKind{common.ResourceInstanceGroupManagers},
+				Names: []string{"my-mig"},
+			}
+
+			warnings, err := validator.ValidateUpdate(ctx, oldGcp, newGcp)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(warnings).To(BeNil())
+		})
+
+		It("should allow both names and labelSelector on vm-instances", func() {
+			oldGcp := &kubecloudscalerv1alpha3.Gcp{
+				Spec: kubecloudscalerv1alpha3.GcpSpec{
+					Config: kubecloudscalerv1alpha3.GcpConfig{ProjectID: "my-project"},
+					Periods: []common.ScalerPeriod{
+						{
+							Type: common.PeriodTypeDown,
+							Time: common.TimePeriod{
+								Recurring: &common.RecurringPeriod{
+									Days:      []common.DayOfWeek{common.DaySaturday},
+									StartTime: "00:00",
+									EndTime:   "23:59",
+								},
+							},
+						},
+					},
+				},
+			}
+			newGcp := oldGcp.DeepCopy()
+			newGcp.Spec.Resources = common.Resources{
+				Types: []common.ResourceKind{common.ResourceVMInstances},
+				Names: []string{"vm-1"},
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"env": "dev"},
+				},
+			}
+
+			warnings, err := validator.ValidateUpdate(ctx, oldGcp, newGcp)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(warnings).To(BeNil())
+		})
 	})
 
 	Context("When validating Gcp deletion", func() {

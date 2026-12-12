@@ -288,7 +288,7 @@ spec:
                               description: |-
                                 Types of resources
                                 K8s: deployments, statefulsets, ... (default: deployments)
-                                GCP: VM-instances, ... (default: vm-instances)
+                                GCP: vm-instances, instance-group-managers (default: vm-instances)
                               items:
                                 description: ResourceKind represents a type of scalable
                                   resource.
@@ -408,7 +408,7 @@ spec:
                               description: |-
                                 Types of resources
                                 K8s: deployments, statefulsets, ... (default: deployments)
-                                GCP: VM-instances, ... (default: vm-instances)
+                                GCP: vm-instances, instance-group-managers (default: vm-instances)
                               items:
                                 description: ResourceKind represents a type of scalable
                                   resource.

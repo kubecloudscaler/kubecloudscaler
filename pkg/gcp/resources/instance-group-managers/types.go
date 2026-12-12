@@ -1,4 +1,4 @@
-// Package instancegroupmanagers provides MIG scaling functionality for GCP resources.
+// Package instancegroupmanagers provides period-based start/stop of MIG-managed instances.
 package instancegroupmanagers
 
 import (

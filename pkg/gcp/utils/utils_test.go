@@ -322,5 +322,48 @@ var _ = Describe("parseMIGRefFromURL", func() {
 			"projects/my-project/zones/europe-west1-b/instances/my-vm",
 			false, "", "",
 		),
+		Entry("empty zone/name returns false",
+			"projects/my-project/zones//instanceGroupManagers/",
+			false, "", "",
+		),
+	)
+})
+
+var _ = Describe("IsInstanceMIGManaged", func() {
+	DescribeTable("created-by metadata",
+		func(instance *computepb.Instance, want bool) {
+			Expect(IsInstanceMIGManaged(instance)).To(Equal(want))
+		},
+		Entry("nil metadata", &computepb.Instance{Name: stringPtr("vm")}, false),
+		Entry("no created-by key", &computepb.Instance{
+			Name: stringPtr("vm"),
+			Metadata: &computepb.Metadata{
+				Items: []*computepb.Items{{Key: stringPtr("other"), Value: stringPtr("x")}},
+			},
+		}, false),
+		Entry("zonal MIG created-by", &computepb.Instance{
+			Name: stringPtr("vm"),
+			Metadata: &computepb.Metadata{
+				Items: []*computepb.Items{{
+					Key:   stringPtr("created-by"),
+					Value: stringPtr("projects/p/zones/europe-west1-b/instanceGroupManagers/my-mig"),
+				}},
+			},
+		}, true),
+		Entry("regional MIG created-by is still MIG-managed", &computepb.Instance{
+			Name: stringPtr("vm"),
+			Metadata: &computepb.Metadata{
+				Items: []*computepb.Items{{
+					Key:   stringPtr("created-by"),
+					Value: stringPtr("projects/p/regions/europe-west1/instanceGroupManagers/my-mig"),
+				}},
+			},
+		}, true),
+		Entry("empty created-by", &computepb.Instance{
+			Name: stringPtr("vm"),
+			Metadata: &computepb.Metadata{
+				Items: []*computepb.Items{{Key: stringPtr("created-by"), Value: stringPtr("")}},
+			},
+		}, false),
 	)
 })

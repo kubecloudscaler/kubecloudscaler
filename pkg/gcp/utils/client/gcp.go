@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -17,8 +18,10 @@ import (
 // It supports authentication via service account key from Kubernetes secret or default credentials
 func GetClient(ctx context.Context, secret *corev1.Secret) (*gcpUtils.ClientSet, error) {
 	cs := &gcpUtils.ClientSet{}
-	// cleanup closes any clients already opened if a later one fails.
-	cleanup := func() { _ = cs.Close() }
+	// cleanup closes any clients already opened if a later one fails, joining close errors.
+	cleanup := func(createErr error) error {
+		return errors.Join(createErr, cs.Close())
+	}
 
 	var err error
 	if secret != nil {
@@ -37,22 +40,19 @@ func GetClient(ctx context.Context, secret *corev1.Secret) (*gcpUtils.ClientSet,
 		//nolint:staticcheck // SA1019: deprecated; JSON-from-Secret auth until migration
 		cs.Regions, err = compute.NewRegionsRESTClient(ctx, option.WithCredentialsJSON(serviceAccountKey))
 		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("failed to create Regions client: %w", err)
+			return nil, cleanup(fmt.Errorf("failed to create Regions client: %w", err))
 		}
 
 		//nolint:staticcheck // SA1019: deprecated; JSON-from-Secret auth until migration
 		cs.ZoneOperations, err = compute.NewZoneOperationsRESTClient(ctx, option.WithCredentialsJSON(serviceAccountKey))
 		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("failed to create ZoneOperations client: %w", err)
+			return nil, cleanup(fmt.Errorf("failed to create ZoneOperations client: %w", err))
 		}
 
 		//nolint:staticcheck // SA1019: deprecated; JSON-from-Secret auth until migration
 		cs.InstanceGroupManagers, err = compute.NewInstanceGroupManagersRESTClient(ctx, option.WithCredentialsJSON(serviceAccountKey))
 		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("failed to create InstanceGroupManagers client: %w", err)
+			return nil, cleanup(fmt.Errorf("failed to create InstanceGroupManagers client: %w", err))
 		}
 	} else {
 		// Use default credentials (Application Default Credentials)
@@ -63,20 +63,17 @@ func GetClient(ctx context.Context, secret *corev1.Secret) (*gcpUtils.ClientSet,
 
 		cs.Regions, err = compute.NewRegionsRESTClient(ctx)
 		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("failed to create Regions client with default credentials: %w", err)
+			return nil, cleanup(fmt.Errorf("failed to create Regions client with default credentials: %w", err))
 		}
 
 		cs.ZoneOperations, err = compute.NewZoneOperationsRESTClient(ctx)
 		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("failed to create ZoneOperations client with default credentials: %w", err)
+			return nil, cleanup(fmt.Errorf("failed to create ZoneOperations client with default credentials: %w", err))
 		}
 
 		cs.InstanceGroupManagers, err = compute.NewInstanceGroupManagersRESTClient(ctx)
 		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("failed to create InstanceGroupManagers client with default credentials: %w", err)
+			return nil, cleanup(fmt.Errorf("failed to create InstanceGroupManagers client with default credentials: %w", err))
 		}
 	}
 

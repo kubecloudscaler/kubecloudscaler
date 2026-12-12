@@ -50,6 +50,11 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 		// Use the instance-group-managers resource type for MIG-managed VMs instead.
 		if gcpUtils.IsInstanceMIGManaged(instance) {
 			status.Comment = "Instance is MIG-managed; use instance-group-managers resource type"
+			if c.Logger != nil {
+				c.Logger.Warn().
+					Str("instance", instance.GetName()).
+					Msg("skipping MIG-managed instance; use instance-group-managers resource type")
+			}
 			success = append(success, status)
 			continue
 		}
@@ -158,6 +163,10 @@ func (c *VMInstances) finalizeInstanceMutation(
 	if err != nil {
 		return fmt.Errorf("failed to %s instance %q in zone %q (check %s permission): %w",
 			actionVerb, instanceName, zone, permissionHint, err)
+	}
+	if op == nil {
+		return fmt.Errorf("failed to %s instance %q in zone %q: nil operation returned",
+			actionVerb, instanceName, zone)
 	}
 	if c.Config.WaitForOperation {
 		return gcpUtils.WaitForZoneOperation(ctx, c.Config.Client, c.Config.ProjectID, op.Name(), zone)

@@ -4,7 +4,7 @@
 
 Three CRD kinds, each with multiple API versions:
 - `K8s` - Scales Kubernetes workloads (Deployments, StatefulSets, CronJobs, HPAs, ScaledObjects)
-- `Gcp` - Scales GCP resources (Compute Engine VM instances)
+- `Gcp` - Scales GCP resources (Compute Engine VM instances and Managed Instance Groups)
 - `Flow` - Orchestrates scaling workflows across K8s and GCP resources
 
 All CRDs are **cluster-scoped** (`+kubebuilder:resource:scope=Cluster`).
@@ -39,7 +39,7 @@ Shared types live in `api/common/` (periods, resources, status).
 
 Use valid `common.ResourceKind` constants (defined in `api/common/resources_type.go`):
 - K8s: `common.ResourceDeployments`, `common.ResourceStatefulSets`, `common.ResourceCronJobs`, `common.ResourceHPA`, `common.ResourceGithubARS`, `common.ResourceScaledObjects`
-- GCP: only `common.ResourceVMInstances` (`"vm-instances"`)
+- GCP: `common.ResourceVMInstances` (`"vm-instances"`), `common.ResourceInstanceGroupManagers` (`"instance-group-managers"`)
 - Do NOT use arbitrary strings like `"instance"`, `"disk"`
 
 ## Validation

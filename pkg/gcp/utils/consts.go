@@ -7,8 +7,11 @@ const (
 	DefaultResource = "vm-instances"
 	// InstanceRunning is the GCP instance running state.
 	InstanceRunning = "RUNNING"
-	// InstanceStopped is the GCP instance stopped state.
+	// InstanceStopped is the GCP Instance.Status value after instances.stop.
 	InstanceStopped = "TERMINATED"
+	// InstanceMIGStopped is the ManagedInstance.InstanceStatus value after
+	// instanceGroupManagers.stopInstances. Distinct from InstanceStopped.
+	InstanceMIGStopped = "STOPPED"
 	// InstanceStopping is the GCP instance stopping state.
 	InstanceStopping = "STOPPING"
 	// InstanceStarting is the GCP instance starting state.

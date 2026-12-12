@@ -108,8 +108,8 @@ func buildGCPFilterFromLabelSelector(labelSelector *metaV1.LabelSelector) string
 	return strings.Join(filters, " AND ")
 }
 
-// FilterInstancesByLabels filters instances based on label selector
-// This is now primarily used for additional filtering or when a filter wasn't applied at the API level
+// FilterInstancesByLabels filters instances based on label selector (matchLabels only).
+// Prefer GetInstancesInZones which applies the filter at the API level; this helper is for tests and post-filtering.
 func FilterInstancesByLabels(instances []*computepb.Instance, labelSelector *metaV1.LabelSelector) []*computepb.Instance {
 	if labelSelector == nil {
 		return instances
@@ -168,69 +168,104 @@ func IsInstanceTransitioning(instance *computepb.Instance) bool {
 	return status == InstanceStopping || status == InstanceStarting
 }
 
-// IsInstanceMIGManaged returns true if the instance is managed by a zonal MIG.
+// IsInstanceMIGManaged returns true if the instance is managed by any MIG (zonal or regional).
 // MIG-managed instances must be scaled via the instance-group-managers resource type —
 // calling instances.stop directly causes the MIG autohealer to immediately recreate them.
+// Note: instance-group-managers currently only operates on zonal MIGs; regional ones are still
+// skipped here so vm-instances does not fight the autohealer.
 func IsInstanceMIGManaged(instance *computepb.Instance) bool {
-	_, ok := parseMIGRefFromCreatedBy(instance)
-	return ok
+	value, ok := createdByValue(instance)
+	if !ok {
+		return false
+	}
+	return isMIGResourceURL(value)
 }
 
 // GetMIGNamesFromInstanceLabels discovers zonal MIGs that own instances matching the label selector.
 // It lists instances by label, reads their created-by metadata, and returns deduplicated MIGRef values.
-// Standalone instances (no created-by metadata) and regional MIGs are silently skipped.
+// Standalone instances and regional MIGs are counted in the result but not included in Refs
+// (zonal MIGs only are supported for stopInstances/startInstances today).
+// Only matchLabels are honored (matchExpressions are ignored by the underlying filter builder).
 func GetMIGNamesFromInstanceLabels(
 	ctx context.Context,
 	clients *ClientSet,
 	projectID string,
 	zones []string,
 	labelSelector *metaV1.LabelSelector,
-) ([]MIGRef, error) {
+) (MIGDiscoveryResult, error) {
 	instances, err := GetInstancesInZones(ctx, clients, projectID, zones, labelSelector)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list instances for MIG discovery: %w", err)
+		return MIGDiscoveryResult{}, fmt.Errorf("failed to list instances for MIG discovery: %w", err)
 	}
 
+	result := MIGDiscoveryResult{MatchedInstances: len(instances)}
 	seen := make(map[string]struct{})
-	var refs []MIGRef
 	for _, inst := range instances {
-		ref, ok := parseMIGRefFromCreatedBy(inst)
+		value, hasCreatedBy := createdByValue(inst)
+		if !hasCreatedBy {
+			result.SkippedStandalone++
+			continue
+		}
+		ref, ok := parseMIGRefFromURL(value)
 		if !ok {
+			if isMIGResourceURL(value) {
+				result.SkippedRegional++
+			} else {
+				result.SkippedStandalone++
+			}
 			continue
 		}
 		key := ref.Zone + "/" + ref.Name
 		if _, exists := seen[key]; !exists {
 			seen[key] = struct{}{}
-			refs = append(refs, ref)
+			result.Refs = append(result.Refs, ref)
 		}
 	}
-	return refs, nil
+	return result, nil
 }
 
-// parseMIGRefFromCreatedBy reads the created-by metadata key that MIGs inject into their instances
-// and delegates to parseMIGRefFromURL.
-func parseMIGRefFromCreatedBy(inst *computepb.Instance) (MIGRef, bool) {
-	if inst.Metadata == nil {
-		return MIGRef{}, false
+// createdByValue reads the created-by metadata key that MIGs inject into their instances.
+func createdByValue(inst *computepb.Instance) (string, bool) {
+	if inst == nil || inst.Metadata == nil {
+		return "", false
 	}
 	for _, item := range inst.Metadata.Items {
 		if item.GetKey() == "created-by" {
-			return parseMIGRefFromURL(item.GetValue())
+			return item.GetValue(), true
 		}
 	}
-	return MIGRef{}, false
+	return "", false
+}
+
+// isMIGResourceURL reports whether a created-by URL refers to any Instance Group Manager
+// (zonal or regional).
+func isMIGResourceURL(url string) bool {
+	return strings.Contains(url, "/instanceGroupManagers/")
+}
+
+// parseMIGRefFromCreatedBy reads created-by and extracts a zonal MIGRef when possible.
+func parseMIGRefFromCreatedBy(inst *computepb.Instance) (MIGRef, bool) {
+	value, ok := createdByValue(inst)
+	if !ok {
+		return MIGRef{}, false
+	}
+	return parseMIGRefFromURL(value)
 }
 
 // parseMIGRefFromURL extracts zone and MIG name from a GCP resource path of the form:
 //
 //	projects/{project}/zones/{zone}/instanceGroupManagers/{mig-name}
 //
-// Returns false for regional MIGs (regions/ instead of zones/) or any unrecognised format.
+// Returns false for regional MIGs (regions/ instead of zones/), empty zone/name, or any unrecognised format.
 func parseMIGRefFromURL(url string) (MIGRef, bool) {
 	parts := strings.Split(url, "/")
 	for i := 0; i+3 < len(parts); i++ {
 		if parts[i] == "zones" && parts[i+2] == "instanceGroupManagers" {
-			return MIGRef{Zone: parts[i+1], Name: parts[i+3]}, true
+			zone, name := parts[i+1], parts[i+3]
+			if zone == "" || name == "" {
+				return MIGRef{}, false
+			}
+			return MIGRef{Zone: zone, Name: name}, true
 		}
 	}
 	return MIGRef{}, false
