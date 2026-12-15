@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.12.1](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.12.0...v1.12.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#337](https://github.com/kubecloudscaler/kubecloudscaler/issues/337)) ([22a26cd](https://github.com/kubecloudscaler/kubecloudscaler/commit/22a26cdee0415853384c8bdd22abf093881337df))
+* **deps:** update github.com/actions/actions-runner-controller digest to 7010989 ([#339](https://github.com/kubecloudscaler/kubecloudscaler/issues/339)) ([3ac7cf0](https://github.com/kubecloudscaler/kubecloudscaler/commit/3ac7cf05976da717df1d40d6f7cf84f91d50d412))
+* **deps:** update module google.golang.org/api to v0.318.0 ([#335](https://github.com/kubecloudscaler/kubecloudscaler/issues/335)) ([605052d](https://github.com/kubecloudscaler/kubecloudscaler/commit/605052d8789c38a3c76256cb5a54fb1e66ebe4c7))
+
 ## [1.12.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.11.0...v1.12.0) (2026-12-09)
 
 
