@@ -1,4 +1,3 @@
-// Package utils provides utility functions for GCP resource management in the kubecloudscaler project.
 package utils
 
 import (
@@ -7,9 +6,10 @@ import (
 )
 
 // GetDesiredState returns the target instance status string for the given period.
-// stoppedState is the resource-specific constant: gcpUtils.InstanceStopped ("TERMINATED") for
-// plain VM instances, or the MIG-specific "STOPPED" for instance-group-managers — the two
-// resource types use distinct proto enums for their stopped state.
+// stoppedState is InstanceStopped for vm-instances or InstanceMIGStopped for instance-group-managers:
+// Instance.Status and ManagedInstance.InstanceStatus use distinct enums for their stopped state.
+// When p is nil or its type is neither up nor down, defaultPeriodType selects the fallback
+// (InstanceRunning for "up", otherwise stoppedState).
 func GetDesiredState(p *periodPkg.Period, defaultPeriodType, stoppedState string) string {
 	defaultState := stoppedState
 	if defaultPeriodType == string(common.PeriodTypeUp) {

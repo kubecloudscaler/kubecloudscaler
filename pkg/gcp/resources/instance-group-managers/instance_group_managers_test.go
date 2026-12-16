@@ -33,6 +33,7 @@ var _ = Describe("InstanceGroupManagers", func() {
 			},
 			ProjectID:         "test-project",
 			Region:            "europe-west1",
+			Names:             []string{"my-mig"},
 			DefaultPeriodType: "down",
 		}
 	})
@@ -117,13 +118,27 @@ var _ = Describe("InstanceGroupManagers", func() {
 				var err error
 				igm, err = New(ctx, config)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("cannot set both names and labelSelector"))
+				Expect(err).To(MatchError(utils.ErrNamesAndLabelSelector))
+				Expect(igm).To(BeNil())
+			})
+		})
+
+		Context("when neither names nor labelSelector is set", func() {
+			BeforeEach(func() {
+				config.Names = nil
+			})
+
+			It("should refuse to target every MIG in the region", func() {
+				var err error
+				igm, err = New(ctx, config)
+				Expect(err).To(MatchError(utils.ErrMIGSelectionRequired))
 				Expect(igm).To(BeNil())
 			})
 		})
 
 		Context("when only labelSelector is set (MIG discovery via instance labels)", func() {
 			BeforeEach(func() {
+				config.Names = nil
 				config.LabelSelector = &metaV1.LabelSelector{
 					MatchLabels: map[string]string{"lifecyclemanager": "kubecloudscaler"},
 				}
@@ -197,6 +212,10 @@ var _ = Describe("InstanceGroupManagers", func() {
 		})
 
 		Context("when no names filter is configured", func() {
+			BeforeEach(func() {
+				config.Names = nil
+			})
+
 			It("should select all MIGs", func() {
 				mig := &computepb.InstanceGroupManager{Name: ptr.To("any-mig")}
 				Expect(igm.isMIGSelected(mig)).To(BeTrue())
@@ -305,7 +324,7 @@ var _ = Describe("InstanceGroupManagers", func() {
 		})
 
 		It("should return an error when desired state is unknown", func() {
-			err := igm.applyMIGState(ctx, "mig-test", "europe-west1-b", "UNKNOWN", []string{})
+			_, err := igm.applyMIGState(ctx, utils.MIGRef{Name: "mig-test", Zone: "europe-west1-b"}, "UNKNOWN", []string{})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("unknown desired state"))
 		})

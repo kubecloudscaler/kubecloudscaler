@@ -21,6 +21,4 @@ const (
 
 	// operationTimeout is the timeout for GCP zone operation polling.
 	operationTimeout = 5 * time.Minute
-	// operationCheckInterval is the polling interval for GCP zone operations.
-	operationCheckInterval = 10 * time.Second
 )

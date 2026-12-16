@@ -47,15 +47,19 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 		}
 
 		// Skip MIG-managed instances — instances.stop fights the autohealer (currentAction → RECREATING).
-		// Use the instance-group-managers resource type for MIG-managed VMs instead.
+		// They are reported as failed so the CR does not look healthy while the VM is not scaled.
 		if gcpUtils.IsInstanceMIGManaged(instance) {
-			status.Comment = "Instance is MIG-managed; use instance-group-managers resource type"
+			failed = append(failed, common.ScalerStatusFailed{
+				Kind: "ComputeInstance",
+				Name: instance.GetName(),
+				Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type " +
+					"(zonal MIGs only; regional MIGs are not supported)",
+			})
 			if c.Logger != nil {
 				c.Logger.Warn().
 					Str("instance", instance.GetName()).
 					Msg("skipping MIG-managed instance; use instance-group-managers resource type")
 			}
-			success = append(success, status)
 			continue
 		}
 
@@ -164,8 +168,8 @@ func (c *VMInstances) finalizeInstanceMutation(
 		return fmt.Errorf("failed to %s instance %q in zone %q (check %s permission): %w",
 			actionVerb, instanceName, zone, permissionHint, err)
 	}
-	if op == nil {
-		return fmt.Errorf("failed to %s instance %q in zone %q: nil operation returned",
+	if op == nil || op.Name() == "" {
+		return fmt.Errorf("failed to %s instance %q in zone %q: no operation returned",
 			actionVerb, instanceName, zone)
 	}
 	if c.Config.WaitForOperation {

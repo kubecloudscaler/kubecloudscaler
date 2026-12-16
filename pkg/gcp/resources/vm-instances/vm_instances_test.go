@@ -158,48 +158,6 @@ var _ = Describe("ComputeInstances", func() {
 		})
 	})
 
-	Describe("IsInstanceMIGManaged guard inputs", func() {
-		It("should detect zonal MIG-managed instances", func() {
-			instance := &computepb.Instance{
-				Name:   stringPtr("mig-vm-0"),
-				Status: stringPtr(utils.InstanceRunning),
-				Metadata: &computepb.Metadata{
-					Items: []*computepb.Items{
-						{
-							Key:   stringPtr("created-by"),
-							Value: stringPtr("projects/my-project/zones/europe-west1-b/instanceGroupManagers/my-mig"),
-						},
-					},
-				},
-			}
-			Expect(utils.IsInstanceMIGManaged(instance)).To(BeTrue())
-		})
-
-		It("should detect regional MIG-managed instances (skip via vm-instances)", func() {
-			instance := &computepb.Instance{
-				Name:   stringPtr("regional-mig-vm-0"),
-				Status: stringPtr(utils.InstanceRunning),
-				Metadata: &computepb.Metadata{
-					Items: []*computepb.Items{
-						{
-							Key:   stringPtr("created-by"),
-							Value: stringPtr("projects/my-project/regions/europe-west1/instanceGroupManagers/my-mig"),
-						},
-					},
-				},
-			}
-			Expect(utils.IsInstanceMIGManaged(instance)).To(BeTrue())
-		})
-
-		It("should not treat standalone instances as MIG-managed", func() {
-			instance := &computepb.Instance{
-				Name:   stringPtr("standalone-vm"),
-				Status: stringPtr(utils.InstanceRunning),
-			}
-			Expect(utils.IsInstanceMIGManaged(instance)).To(BeFalse())
-		})
-	})
-
 	Describe("extractZoneFromInstance", func() {
 		BeforeEach(func() {
 			ci = &VMInstances{Config: config}

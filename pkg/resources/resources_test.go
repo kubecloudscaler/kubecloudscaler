@@ -8,6 +8,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 )
 
 func TestNewResource_UnknownResource(t *testing.T) {
@@ -74,6 +76,7 @@ func TestNewResource_GCPResourcesWithNilGCPConfig(t *testing.T) {
 
 	gcpResources := []string{
 		"vm-instances",
+		"instance-group-managers",
 	}
 
 	for _, resourceName := range gcpResources {
@@ -87,6 +90,18 @@ func TestNewResource_GCPResourcesWithNilGCPConfig(t *testing.T) {
 			assert.Contains(t, err.Error(), "GCP config is required")
 		})
 	}
+}
+
+func TestNewResource_InstanceGroupManagersWithoutClient(t *testing.T) {
+	t.Parallel()
+
+	logger := zerolog.Nop()
+	config := Config{GCP: &gcpUtils.Config{ProjectID: "p", Names: []string{"mig"}, Client: &gcpUtils.ClientSet{}}}
+	resource, err := NewResource(context.Background(), "instance-group-managers", config, &logger)
+	require.Error(t, err)
+	assert.Nil(t, resource)
+	assert.Contains(t, err.Error(), "error creating instance-group-managers resource")
+	assert.Contains(t, err.Error(), "InstanceGroupManagers client cannot be nil")
 }
 
 func TestGetAvailableResources(t *testing.T) {

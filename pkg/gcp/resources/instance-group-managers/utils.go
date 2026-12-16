@@ -1,4 +1,3 @@
-// Package instancegroupmanagers provides MIG scaling functionality for GCP resources.
 package instancegroupmanagers
 
 import (
@@ -11,8 +10,7 @@ import (
 )
 
 // New creates a new InstanceGroupManagers resource handler.
-// names and labelSelector are mutually exclusive: use names for explicit MIG selection,
-// or labelSelector for instance-label-based zonal MIG discovery (not both).
+// Exactly one of names or labelSelector (with matchLabels) must be set; see gcpUtils.ValidateMIGSelection.
 func New(ctx context.Context, config *gcpUtils.Config) (*InstanceGroupManagers, error) {
 	if config == nil {
 		return nil, fmt.Errorf("config cannot be nil")
@@ -30,10 +28,8 @@ func New(ctx context.Context, config *gcpUtils.Config) (*InstanceGroupManagers, 
 		return nil, fmt.Errorf("project ID cannot be empty")
 	}
 
-	if len(config.Names) > 0 && config.LabelSelector != nil {
-		return nil, fmt.Errorf(
-			"cannot set both names and labelSelector for instance-group-managers: " +
-				"use names for explicit selection or labelSelector for instance-label-based MIG discovery, not both")
+	if err := gcpUtils.ValidateMIGSelection(config.Names, config.LabelSelector); err != nil {
+		return nil, fmt.Errorf("invalid instance-group-managers selection: %w", err)
 	}
 
 	return &InstanceGroupManagers{

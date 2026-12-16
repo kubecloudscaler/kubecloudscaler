@@ -19,6 +19,7 @@ package v1alpha3
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
+	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 )
 
 var gcplog = logf.Log.WithName("gcp-resource")
@@ -80,12 +82,19 @@ func (v *GcpCustomValidator) validateGcp(gcp *kubecloudscalerv1alpha3.Gcp) error
 		}
 	}
 
-	for _, resourceType := range gcp.Spec.Resources.Types {
-		if resourceType == common.ResourceInstanceGroupManagers &&
-			len(gcp.Spec.Resources.Names) > 0 && gcp.Spec.Resources.LabelSelector != nil {
-			return fmt.Errorf(
-				"cannot set both resources.names and resources.labelSelector for instance-group-managers: " +
-					"use names for explicit selection or labelSelector for instance-label-based MIG discovery, not both")
+	res := gcp.Spec.Resources
+	if err := gcpUtils.ValidateLabelSelector(res.LabelSelector); err != nil {
+		return fmt.Errorf("invalid resources.labelSelector: %w", err)
+	}
+
+	if slices.Contains(res.Types, common.ResourceInstanceGroupManagers) {
+		if err := gcpUtils.ValidateMIGSelection(res.Names, res.LabelSelector); err != nil {
+			return fmt.Errorf("invalid resources for instance-group-managers: %w", err)
+		}
+		// Each resource type interprets resources.names as its own resource names.
+		if len(res.Names) > 0 && len(res.Types) > 1 {
+			return fmt.Errorf("resources.names cannot be shared between instance-group-managers and other resource types: " +
+				"use a separate Gcp resource per type")
 		}
 	}
 

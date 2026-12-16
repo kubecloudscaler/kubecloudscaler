@@ -1,4 +1,3 @@
-// Package instancegroupmanagers provides period-based start/stop of MIG-managed instances.
 package instancegroupmanagers
 
 import (

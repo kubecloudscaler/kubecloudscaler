@@ -1,4 +1,3 @@
-// Package utils provides utility functions for GCP resource management in the kubecloudscaler project.
 package utils
 
 import (
@@ -8,6 +7,10 @@ import (
 
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
 )
+
+// operationCheckInterval is the polling interval for GCP zone operations.
+// A variable (not a constant) so tests can shorten it.
+var operationCheckInterval = 10 * time.Second
 
 // WaitForZoneOperation polls ZoneOperations until the operation completes,
 // the polling timeout elapses, or the context is cancelled.
@@ -19,6 +22,11 @@ func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, op
 	if clients.ZoneOperations == nil {
 		return fmt.Errorf("ZoneOperations client cannot be nil")
 	}
+	if operationName == "" {
+		return fmt.Errorf("operation name cannot be empty")
+	}
+
+	desc := fmt.Sprintf("zone operation %q in project %q zone %q", operationName, projectID, zone)
 
 	timer := time.NewTimer(operationTimeout)
 	defer timer.Stop()
@@ -28,8 +36,7 @@ func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, op
 	for {
 		select {
 		case <-timer.C:
-			return fmt.Errorf("zone operation %q in project %q zone %q timed out after %s",
-				operationName, projectID, zone, operationTimeout)
+			return fmt.Errorf("%s timed out after %s; it may still complete", desc, operationTimeout)
 		case <-ticker.C:
 			op, err := clients.ZoneOperations.Get(ctx, &computepb.GetZoneOperationRequest{
 				Operation: operationName,
@@ -37,19 +44,16 @@ func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, op
 				Zone:      zone,
 			})
 			if err != nil {
-				return fmt.Errorf("failed to get status of zone operation %q in project %q zone %q: %w",
-					operationName, projectID, zone, err)
+				return fmt.Errorf("failed to get status of %s: %w", desc, err)
 			}
 			if op.GetStatus() == computepb.Operation_DONE {
 				if op.Error != nil && len(op.Error.Errors) > 0 {
-					return fmt.Errorf("zone operation %q in project %q zone %q failed: %v",
-						operationName, projectID, zone, op.Error.Errors)
+					return fmt.Errorf("%s failed: %v", desc, op.Error.Errors)
 				}
 				return nil
 			}
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for zone operation %q in project %q zone %q: %w",
-				operationName, projectID, zone, ctx.Err())
+			return fmt.Errorf("waiting for %s: %w", desc, ctx.Err())
 		}
 	}
 }
