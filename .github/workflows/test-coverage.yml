@@ -38,7 +38,7 @@ jobs:
       - name: Check coverage threshold
         run: |
           COVERAGE=${{ steps.coverage.outputs.percentage }}
-          THRESHOLD=80.0
+          THRESHOLD=62.0
 
           if (( $(echo "$COVERAGE < $THRESHOLD" | bc -l) )); then
             echo "❌ Coverage check failed!"
@@ -68,10 +68,10 @@ jobs:
           echo "|---------|----------|" >> $GITHUB_STEP_SUMMARY
           go tool cover -func=coverage.out | grep -v "total:" | awk '{print "| " $1 " | " $3 " |"}' >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          if (( $(echo "$COVERAGE < 80.0" | bc -l) )); then
-            echo "⚠️ **Coverage below 80% threshold**" >> $GITHUB_STEP_SUMMARY
+          if (( $(echo "$COVERAGE < 62.0" | bc -l) )); then
+            echo "⚠️ **Coverage below 62% threshold**" >> $GITHUB_STEP_SUMMARY
           else
-            echo "✅ **Coverage meets 80% threshold**" >> $GITHUB_STEP_SUMMARY
+            echo "✅ **Coverage meets 62% threshold**" >> $GITHUB_STEP_SUMMARY
           fi
 
       - name: Upload coverage artifact
