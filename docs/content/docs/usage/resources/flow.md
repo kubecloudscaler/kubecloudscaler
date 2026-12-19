@@ -232,26 +232,58 @@ spec:
 
 ## Status Monitoring
 
-The Flow resource uses standard Kubernetes conditions to report its state:
+The health of a Flow is reported through the `Ready` condition in `status.conditions`, rolled
+up from every owned K8s and Gcp child's own `Ready` condition:
+
+- `Ready=True`, reason `Reconciled`: the Flow spec processed successfully and every owned
+  child is `Ready=True` (or the Flow owns no children yet).
+- `Ready=False`, reason `ChildScalingFailed`: at least one owned child is `Ready=False`; the
+  message names the failing child(ren).
+- `Ready=Unknown`, reason `ChildrenNotReady`: at least one owned child has not reported a
+  `Ready` condition yet.
+- `Ready=False`, reason `InvalidFlow`: the Flow's own spec could not be processed this
+  reconcile (for example an unknown period reference); this wins over the children's status.
+
+`status.resources` lists the latest observation of each owned child (name, kind, period,
+success/failure counts, and its `Ready` status), so a user can see which child is behind the
+Flow's overall health without fetching every child object:
 
 ```yaml
 status:
+  observedGeneration: 5
   conditions:
-    - type: Available
-      status: "True"
-      lastTransitionTime: "2026-02-19T10:00:00Z"
-      reason: ReconcileSuccess
-      message: "Flow resources are in sync"
-    - type: Progressing
+    - type: Ready
       status: "False"
+      observedGeneration: 5
       lastTransitionTime: "2026-02-19T10:00:00Z"
-      reason: ReconcileComplete
-      message: "All resources reconciled"
+      reason: ChildScalingFailed
+      message: "failing: apps"
+  currentPeriod:
+    type: down
+    name: "weekend"
+  resources:
+    - name: staging-vms
+      kind: Gcp
+      periodType: down
+      periodName: weekend
+      ready: "True"
+      successCount: 2
+      failedCount: 0
+    - name: apps
+      kind: K8s
+      periodType: down
+      periodName: weekend
+      ready: "False"
+      successCount: 1
+      failedCount: 1
 ```
 
 To check the status of individual K8s and Gcp resources created by the Flow, inspect the child resources directly:
 
 ```shell
+# Check Flow health via the Ready condition
+kubectl get flow my-flow -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+
 # List all K8s scalers (includes those created by flows)
 kubectl get k8s
 

@@ -339,10 +339,22 @@ spec:
 
 ## Status Monitoring
 
-The Gcp scaler reports its status including successful and failed operations:
+The health of a Gcp scaler is reported through the `Ready` condition in `status.conditions`.
+`status.Ready` is `True` when the active period applied with no failures, and `False` when
+at least one object failed to scale or the period spec could not be evaluated — check
+`status.conditions[?(@.type=="Ready")]` rather than `status.comments`, which is a legacy,
+best-effort summary kept for backward compatibility:
 
 ```yaml
 status:
+  observedGeneration: 3
+  conditions:
+    - type: Ready
+      status: "False"
+      observedGeneration: 3
+      lastTransitionTime: "2026-02-19T18:00:05Z"
+      reason: ScalingFailed
+      message: "2 succeeded, 1 failed"
   currentPeriod:
     type: down
     name: "outside-business-hours"
@@ -354,6 +366,7 @@ status:
       endTime: "18:00"
       timezone: "America/New_York"
     specSHA: abc123def456
+    lastTransitionTime: "2026-02-19T18:00:00Z"
     success:
       - kind: vm-instances
         name: dev-instance-1
@@ -370,6 +383,11 @@ status:
 
 Outside every period, a run that leaves `failed` entries is retried at every reconcile (every minute) until the restore succeeds.
 With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute until 10 minutes after the deletion, then is deleted at the next reconcile. Meanwhile `comments` reads `restore on delete failed, retrying until <deadline>`, the deadline in RFC 3339 UTC, and the controller logs an error listing the objects it left unrestored when it gives up.
+
+```shell
+# Check scaler health via the Ready condition
+kubectl get gcp my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+```
 
 ## Best Practices
 
