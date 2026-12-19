@@ -18,6 +18,9 @@ var availableResources = []string{
 	"cronjobs",
 	"github-ars",
 	"scaledobjects",
+	"cnpg-clusters",
+	"altinity-clickhouse-installations",
+	"altinity-clickhouse-keeper-installations",
 }
 
 // GetAvailableResources returns a copy of the available resource types for scaling.

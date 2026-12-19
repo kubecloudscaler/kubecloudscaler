@@ -1,5 +1,58 @@
 # Changelog
 
+## [1.12.1](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.12.0...v1.12.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#337](https://github.com/kubecloudscaler/kubecloudscaler/issues/337)) ([22a26cd](https://github.com/kubecloudscaler/kubecloudscaler/commit/22a26cdee0415853384c8bdd22abf093881337df))
+* **deps:** update github.com/actions/actions-runner-controller digest to 7010989 ([#339](https://github.com/kubecloudscaler/kubecloudscaler/issues/339)) ([3ac7cf0](https://github.com/kubecloudscaler/kubecloudscaler/commit/3ac7cf05976da717df1d40d6f7cf84f91d50d412))
+* **deps:** update module google.golang.org/api to v0.318.0 ([#335](https://github.com/kubecloudscaler/kubecloudscaler/issues/335)) ([605052d](https://github.com/kubecloudscaler/kubecloudscaler/commit/605052d8789c38a3c76256cb5a54fb1e66ebe4c7))
+
+## [1.12.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.11.0...v1.12.0) (2026-12-09)
+
+
+### Features
+
+* **k8s:** stop and start Altinity ClickHouse installations ([#333](https://github.com/kubecloudscaler/kubecloudscaler/issues/333)) ([d16a990](https://github.com/kubecloudscaler/kubecloudscaler/commit/d16a990c3b7c124d1e36e4e9488f304f90d16ab1))
+
+
+### Bug Fixes
+
+* **deps:** replace the retracted prometheus/common v1.20.99 with v0.74.0 ([#332](https://github.com/kubecloudscaler/kubecloudscaler/issues/332)) ([5d6fbb4](https://github.com/kubecloudscaler/kubecloudscaler/commit/5d6fbb49b71700b39fb419db2f1db989d32c5487))
+* **deps:** update all non-major dependencies ([#284](https://github.com/kubecloudscaler/kubecloudscaler/issues/284)) ([2feb9b2](https://github.com/kubecloudscaler/kubecloudscaler/commit/2feb9b23c2d9f2d01f61a78c8fabd36c165b9896))
+* **deps:** update all non-major dependencies ([#304](https://github.com/kubecloudscaler/kubecloudscaler/issues/304)) ([fab0260](https://github.com/kubecloudscaler/kubecloudscaler/commit/fab0260bab675ea1266b951fe908bad5b1e93efb))
+* **deps:** update all non-major dependencies ([#310](https://github.com/kubecloudscaler/kubecloudscaler/issues/310)) ([d1035a2](https://github.com/kubecloudscaler/kubecloudscaler/commit/d1035a23962f1ae3df81a04805cb8e0385bcfed7))
+* **deps:** update all non-major dependencies ([#319](https://github.com/kubecloudscaler/kubecloudscaler/issues/319)) ([3e0b153](https://github.com/kubecloudscaler/kubecloudscaler/commit/3e0b153f2c82b9af2937998b735724e25893517a))
+* **deps:** update github.com/actions/actions-runner-controller digest to 252eb51 ([#288](https://github.com/kubecloudscaler/kubecloudscaler/issues/288)) ([036fe97](https://github.com/kubecloudscaler/kubecloudscaler/commit/036fe979255a8d94071097c45630deafd9c607e5))
+* **deps:** update github.com/actions/actions-runner-controller digest to 5aed393 ([#309](https://github.com/kubecloudscaler/kubecloudscaler/issues/309)) ([a90c018](https://github.com/kubecloudscaler/kubecloudscaler/commit/a90c018d73b58f940dafebc7bc94427a450d9751))
+* **deps:** update github.com/actions/actions-runner-controller digest to a035c5a ([#299](https://github.com/kubecloudscaler/kubecloudscaler/issues/299)) ([20e5546](https://github.com/kubecloudscaler/kubecloudscaler/commit/20e55461f09013b383b11941677ad7d5ec3f4f20))
+* **deps:** update github.com/actions/actions-runner-controller digest to a4ac89e ([#306](https://github.com/kubecloudscaler/kubecloudscaler/issues/306)) ([6fb0c3a](https://github.com/kubecloudscaler/kubecloudscaler/commit/6fb0c3a40fb363ba1a640103b9589ec820f468d8))
+* **deps:** update github.com/actions/actions-runner-controller digest to eca1a62 ([#318](https://github.com/kubecloudscaler/kubecloudscaler/issues/318)) ([cc1baa3](https://github.com/kubecloudscaler/kubecloudscaler/commit/cc1baa3c1cee29754b2b2d5130b5e3fefb51da22))
+* **deps:** update k8s.io/utils digest to 0fdc4ec ([#321](https://github.com/kubecloudscaler/kubecloudscaler/issues/321)) ([2e89d39](https://github.com/kubecloudscaler/kubecloudscaler/commit/2e89d391211c2d76216a96a6d94f591acf8725e1))
+* **deps:** update k8s.io/utils digest to cf1189d ([#287](https://github.com/kubecloudscaler/kubecloudscaler/issues/287)) ([3261dea](https://github.com/kubecloudscaler/kubecloudscaler/commit/3261dea9c9bef59ff09a8f5cb64de387d2186f4a))
+* **deps:** update module google.golang.org/api to v0.291.0 ([#303](https://github.com/kubecloudscaler/kubecloudscaler/issues/303)) ([4bd7b69](https://github.com/kubecloudscaler/kubecloudscaler/commit/4bd7b6972edd46adb1d6862753cbab421e2d5d14))
+
+## [1.11.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.10.0...v1.11.0) (2026-07-12)
+
+
+### Features
+
+* **cnpg:** support hibernating CloudNativePG clusters on scheduled downscale ([#293](https://github.com/kubecloudscaler/kubecloudscaler/issues/293)) ([9ee7aae](https://github.com/kubecloudscaler/kubecloudscaler/commit/9ee7aae4fc5a422dac428bc8d6e21c1fb3ea4c7d))
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#264](https://github.com/kubecloudscaler/kubecloudscaler/issues/264)) ([eb16639](https://github.com/kubecloudscaler/kubecloudscaler/commit/eb16639e47844a0b7fd35c75b1157c7c2669be73))
+* **deps:** update all non-major dependencies ([#271](https://github.com/kubecloudscaler/kubecloudscaler/issues/271)) ([7d51251](https://github.com/kubecloudscaler/kubecloudscaler/commit/7d51251248c654fe086459cd07715ef81b0331d6))
+* **deps:** update all non-major dependencies to v0.285.0 ([#278](https://github.com/kubecloudscaler/kubecloudscaler/issues/278)) ([a63d3b9](https://github.com/kubecloudscaler/kubecloudscaler/commit/a63d3b90072ed39b13123a4e2d328071d4253df7))
+* **deps:** update github.com/actions/actions-runner-controller digest to 8c84ab2 ([#268](https://github.com/kubecloudscaler/kubecloudscaler/issues/268)) ([c4b6792](https://github.com/kubecloudscaler/kubecloudscaler/commit/c4b67921371ac9dca00ac630ef42b1ed99cb2987))
+* **deps:** update github.com/actions/actions-runner-controller digest to 9c50514 ([#272](https://github.com/kubecloudscaler/kubecloudscaler/issues/272)) ([614a9e2](https://github.com/kubecloudscaler/kubecloudscaler/commit/614a9e271280c4a71f47408703f5a32e49ae9ede))
+* **deps:** update github.com/actions/actions-runner-controller digest to a401686 ([#262](https://github.com/kubecloudscaler/kubecloudscaler/issues/262)) ([8d555b2](https://github.com/kubecloudscaler/kubecloudscaler/commit/8d555b265855d0884b52b2332803fa16975c85ad))
+* **deps:** update github.com/actions/actions-runner-controller digest to c7005c3 ([#282](https://github.com/kubecloudscaler/kubecloudscaler/issues/282)) ([df67fb8](https://github.com/kubecloudscaler/kubecloudscaler/commit/df67fb8085d20ded88c2b561fb6147b40c4ab6b0))
+* **deps:** update k8s.io/utils digest to a95e086 ([#279](https://github.com/kubecloudscaler/kubecloudscaler/issues/279)) ([0313adc](https://github.com/kubecloudscaler/kubecloudscaler/commit/0313adc59869fa1439c67b3ce5da186e9f104570))
+* **deps:** update k8s.io/utils digest to ff6756f ([#273](https://github.com/kubecloudscaler/kubecloudscaler/issues/273)) ([5d7f533](https://github.com/kubecloudscaler/kubecloudscaler/commit/5d7f533e7cc1e45b957555e0e40014c506f58bd6))
+
 ## [1.10.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.9.5...v1.10.0) (2026-04-19)
 
 
