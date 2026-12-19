@@ -339,11 +339,17 @@ spec:
 
 ## Status Monitoring
 
-The health of a Gcp scaler is reported through the `Ready` condition in `status.conditions`.
-`status.Ready` is `True` when the active period applied with no failures, and `False` when
-at least one object failed to scale or the period spec could not be evaluated — check
-`status.conditions[?(@.type=="Ready")]` rather than `status.comments`, which is a legacy,
-best-effort summary kept for backward compatibility:
+The health of a Gcp scaler is reported through the `Ready` condition in `status.conditions`,
+with one of four reasons:
+
+- `Ready=True`, reason `PeriodApplied`: an "up" or "down" period applied with no failures.
+- `Ready=True`, reason `NoAction`: no period is currently active, with no failures.
+- `Ready=False`, reason `ScalingFailed`: at least one object failed to scale.
+- `Ready=False`, reason `PeriodInvalid`: the period spec could not be evaluated; this wins
+  over the failure count.
+
+Check `status.conditions[?(@.type=="Ready")]` rather than `status.comments`, which is a
+legacy, best-effort summary kept for backward compatibility:
 
 ```yaml
 status:
