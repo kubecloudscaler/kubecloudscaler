@@ -359,7 +359,7 @@ status:
     - type: Ready
       status: "False"
       observedGeneration: 3
-      lastTransitionTime: "2026-02-19T18:00:05Z"
+      lastTransitionTime: "2026-02-19T08:00:05Z"
       reason: ScalingFailed
       message: "2 succeeded, 1 failed"
   currentPeriod:
@@ -373,7 +373,7 @@ status:
       endTime: "18:00"
       timezone: "America/New_York"
     specSHA: abc123def456
-    lastTransitionTime: "2026-02-19T18:00:00Z"
+    lastTransitionTime: "2026-02-19T08:00:00Z"
     success:
       - kind: vm-instances
         name: dev-instance-1

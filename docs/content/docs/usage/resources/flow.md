@@ -233,21 +233,22 @@ spec:
 ## Status Monitoring
 
 The health of a Flow is reported through the `Ready` condition in `status.conditions`, rolled
-up from every owned K8s and Gcp child's own `Ready` condition:
+up from the `Ready` condition of every K8s and Gcp child labelled `flow=<flow name>` (the
+label the Flow controller sets on the children it creates):
 
-- `Ready=True`, reason `Reconciled`: the Flow spec processed successfully and every owned
-  child is `Ready=True` (or the Flow owns no children yet).
-- `Ready=False`, reason `ChildScalingFailed`: at least one owned child is `Ready=False`; the
+- `Ready=True`, reason `Reconciled`: the Flow spec processed successfully and every child is
+  `Ready=True` (or the Flow has no children yet).
+- `Ready=False`, reason `ChildScalingFailed`: at least one child is `Ready=False`; the
   message names the failing child(ren).
-- `Ready=Unknown`, reason `ChildrenNotReady`: at least one owned child has not reported a
-  `Ready` condition yet.
+- `Ready=Unknown`, reason `ChildrenNotReady`: at least one child has not reported a `Ready`
+  condition yet, or reports `Ready=Unknown`.
 - `Ready=False`, reason `InvalidFlow`: processing the Flow failed this reconcile. This covers
   spec validation errors (for example an unknown period reference), a period that cannot be
   evaluated, and any other processing failure, including a transient API error while creating
-  the children. The message carries the actual cause, so a transient failure clears on the
-  next successful reconcile. This wins over the children's status.
+  the children. The message carries the actual cause. A transient failure clears on the next
+  successful reconcile. This wins over the children's status.
 
-`status.resources` lists the latest observation of each owned child (name, kind, period,
+`status.resources` lists the latest observation of each child (name, kind, period,
 success/failure counts, and its `Ready` status), so a user can see which child is behind the
 Flow's overall health without fetching every child object:
 
