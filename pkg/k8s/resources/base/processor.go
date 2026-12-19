@@ -166,14 +166,14 @@ func (p *Processor) processResource(
 	// Get the full resource
 	resource, err := p.getter.Get(ctx, item.GetNamespace(), item.GetName(), metaV1.GetOptions{})
 	if err != nil {
-		p.appendFailure(failedList, item.GetName(), err.Error())
+		p.appendFailure(failedList, item.GetNamespace(), item.GetName(), err.Error())
 		return err
 	}
 
 	// Apply scaling strategy
 	alreadyRestored, err := p.strategy.ApplyScaling(ctx, resource, string(p.resource.Period.Type), p.resource.Period)
 	if err != nil {
-		p.appendFailure(failedList, item.GetName(), err.Error())
+		p.appendFailure(failedList, resource.GetNamespace(), item.GetName(), err.Error())
 		return err
 	}
 
@@ -185,28 +185,30 @@ func (p *Processor) processResource(
 		FieldManager: utils.FieldManager,
 	})
 	if err != nil {
-		p.appendFailure(failedList, item.GetName(), err.Error())
+		p.appendFailure(failedList, resource.GetNamespace(), item.GetName(), err.Error())
 		return err
 	}
 
 	// Record success
-	p.appendSuccess(successList, item.GetName())
+	p.appendSuccess(successList, resource.GetNamespace(), item.GetName())
 	return nil
 }
 
-// appendFailure appends a failure to the list.
-func (p *Processor) appendFailure(failedList *[]common.ScalerStatusFailed, name, reason string) {
+// appendFailure appends a failure to the list. namespace is empty for cluster-scoped objects.
+func (p *Processor) appendFailure(failedList *[]common.ScalerStatusFailed, namespace, name, reason string) {
 	*failedList = append(*failedList, common.ScalerStatusFailed{
-		Kind:   p.strategy.GetKind(),
-		Name:   name,
-		Reason: reason,
+		Kind:      p.strategy.GetKind(),
+		Name:      name,
+		Namespace: namespace,
+		Reason:    reason,
 	})
 }
 
-// appendSuccess appends a success to the list.
-func (p *Processor) appendSuccess(successList *[]common.ScalerStatusSuccess, name string) {
+// appendSuccess appends a success to the list. namespace is empty for cluster-scoped objects.
+func (p *Processor) appendSuccess(successList *[]common.ScalerStatusSuccess, namespace, name string) {
 	*successList = append(*successList, common.ScalerStatusSuccess{
-		Kind: p.strategy.GetKind(),
-		Name: name,
+		Kind:      p.strategy.GetKind(),
+		Name:      name,
+		Namespace: namespace,
 	})
 }

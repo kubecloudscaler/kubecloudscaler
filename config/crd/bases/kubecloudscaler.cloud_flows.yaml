@@ -14,7 +14,17 @@ spec:
     singular: flow
   scope: Cluster
   versions:
-  - name: v1alpha3
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.currentPeriod.type
+      name: Period
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha3
     schema:
       openAPIV3Schema:
         description: Flow is the Schema for the flows API
@@ -429,16 +439,8 @@ spec:
             description: status defines the observed state of Flow
             properties:
               conditions:
-                description: |-
-                  conditions represent the current state of the Flow resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                description: conditions describe the Flow health. The only type is
+                  Ready.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -497,6 +499,70 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              currentPeriod:
+                description: currentPeriod is the parent window, before per-resource
+                  delays.
+                properties:
+                  name:
+                    type: string
+                  type:
+                    enum:
+                    - up
+                    - down
+                    - noaction
+                    type: string
+                type: object
+              observedGeneration:
+                description: observedGeneration is the spec generation last reconciled.
+                format: int64
+                type: integer
+              resources:
+                description: resources is the latest observation of each owned child.
+                  Replaced as a whole.
+                items:
+                  description: FlowResourceStatus is the latest observation of one
+                    owned child of a Flow.
+                  properties:
+                    failedCount:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    kind:
+                      description: kind is "K8s" or "Gcp".
+                      enum:
+                      - K8s
+                      - Gcp
+                      type: string
+                    name:
+                      description: name is the spec.resources.*.name, not the generated
+                        child CR name.
+                      type: string
+                    periodName:
+                      type: string
+                    periodType:
+                      enum:
+                      - up
+                      - down
+                      - noaction
+                      type: string
+                    ready:
+                      description: ready mirrors the child Ready condition status.
+                        Empty when the child has no Ready condition yet.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    successCount:
+                      format: int32
+                      minimum: 0
+                      type: integer
+                  required:
+                  - kind
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
             type: object
         required:
         - spec

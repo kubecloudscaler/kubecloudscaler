@@ -510,3 +510,55 @@ func TestProcessResources_SuccessEntryContainsKindAndName(t *testing.T) {
 	assert.Equal(t, "HPA", success[0].Kind)
 	assert.Equal(t, "my-app", success[0].Name)
 }
+
+// TestSuccessRowsCarryNamespace processes two deployments both named "api", one in "staging"
+// and one in "prod". Both must be reported with their own namespace, not confused with each
+// other despite sharing a name (the namespace is copied from the scaled object for
+// namespaced kinds).
+func TestSuccessRowsCarryNamespace(t *testing.T) {
+	t.Parallel()
+
+	resource := &utils.K8sResource{
+		NsList: []string{"staging", "prod"},
+		Period: &periodPkg.Period{},
+	}
+
+	lister := &mockLister{
+		listFn: func(_ context.Context, ns string, _ metaV1.ListOptions) ([]ResourceItem, error) {
+			return []ResourceItem{newItem("api", ns)}, nil
+		},
+	}
+
+	getter := &mockGetter{
+		getFn: func(_ context.Context, ns, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+			return newItem(name, ns), nil
+		},
+	}
+
+	updater := &mockUpdater{
+		updateFn: func(_ context.Context, _ string, r ResourceItem, _ metaV1.UpdateOptions) (ResourceItem, error) {
+			return r, nil
+		},
+	}
+
+	strategy := &mockStrategy{
+		kind: "deployment",
+		applyScalingFn: func(_ context.Context, _ ResourceItem, _ string, _ *periodPkg.Period) (bool, error) {
+			return false, nil
+		},
+	}
+
+	processor := newTestProcessor(lister, getter, updater, strategy, resource)
+
+	success, failed, err := processor.ProcessResources(context.Background())
+
+	require.NoError(t, err)
+	require.Empty(t, failed)
+	require.Len(t, success, 2)
+
+	namespaces := []string{success[0].Namespace, success[1].Namespace}
+	assert.ElementsMatch(t, []string{"staging", "prod"}, namespaces)
+	for _, s := range success {
+		assert.Equal(t, "api", s.Name)
+	}
+}

@@ -299,7 +299,7 @@ var _ = Describe("Altinity CRDs 0.27.4 [envtest]", Ordered, ContinueOnFailure, f
 			success, failed := processStale(ns, stale)
 
 			Expect(failed).To(BeEmpty())
-			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: "clickhouseinstallation", Name: "race-labels"}))
+			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: "clickhouseinstallation", Name: "race-labels", Namespace: ns}))
 			after := c.get(envCHI, ns, "race-labels")
 			stop, found := envStop(after)
 			Expect(found).To(BeTrue())

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -58,6 +59,10 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	}
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
+		if shared.SkipStaleGeneration(ctx.Logger, err) {
+			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
+			return nil
+		}
 		if apierrors.IsNotFound(err) {
 			// Scaler was deleted mid-reconcile — nothing to update.
 			ctx.Logger.Debug().Msg("scaler vanished before status could be updated, skipping")
@@ -134,6 +139,10 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Time("deadline", deadline).
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
+		if shared.SkipStaleGeneration(ctx.Logger, err) {
+			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
+			return nil
+		}
 		if apierrors.IsNotFound(err) {
 			ctx.Logger.Debug().Msg("scaler gone while holding finalizer, nothing to retry")
 			return nil
@@ -148,8 +157,11 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 	return nil
 }
 
-// persistStatus writes the in-memory period, the scaling results and comments to the status
-// subresource via an optimistic-locked merge patch, re-fetching and retrying on 409 conflicts.
+// persistStatus writes the in-memory period, the scaling results, comments, observedGeneration
+// and the Ready condition to the status subresource via an optimistic-locked merge patch,
+// re-fetching and retrying on 409 conflicts. The patch is skipped when the status is
+// semantically unchanged, and abandoned with shared.ErrStaleGeneration when the stored
+// generation is newer than the one this reconcile observed.
 func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	if ctx.Scaler.Status.CurrentPeriod == nil {
 		ctx.Scaler.Status.CurrentPeriod = &common.ScalerStatusPeriod{}
@@ -161,16 +173,31 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	// DeepCopy so the retry loop's fresh Get cannot alias the Successful/Failed slices.
 	desiredPeriod := ctx.Scaler.Status.CurrentPeriod.DeepCopy()
 
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &kubecloudscalerv1alpha3.K8s{}
-		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
-			return err
-		}
-		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		latest.Status.CurrentPeriod = desiredPeriod.DeepCopy()
-		latest.Status.Comments = ptr.To(comments)
-		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
-	})
+	// observedGeneration is the generation this reconcile observed — the Fetch-time read, not
+	// a later Get inside the retry below. A newer generation there means the spec changed
+	// concurrently and this reconcile's resolved period no longer matches it.
+	generation := ctx.Scaler.Generation
+	periodType := ""
+	if ctx.Period != nil {
+		periodType = string(ctx.Period.Type)
+	}
+	failedCount := len(ctx.FailedResults)
+	successCount := len(ctx.SuccessResults)
+	now := metav1.Now()
+
+	// The helper re-fetches the latest object on each attempt, which is also how
+	// PreservePeriodTransition sees the still-persisted previous period
+	// (ctx.Scaler.Status.CurrentPeriod was already overwritten in place by PeriodHandler
+	// earlier in the chain).
+	return shared.PatchScalerStatus(ctx.Ctx, ctx.Client, ctx.Request.NamespacedName,
+		func() *kubecloudscalerv1alpha3.K8s { return &kubecloudscalerv1alpha3.K8s{} },
+		generation, func(status *common.ScalerStatus) {
+			nextPeriod := desiredPeriod.DeepCopy()
+			shared.PreservePeriodTransition(status.CurrentPeriod, nextPeriod, now)
+			status.CurrentPeriod = nextPeriod
+			status.Comments = ptr.To(comments)
+			shared.ApplyScalerReady(status, generation, periodType, successCount, failedCount)
+		})
 }
 
 // patchRemoveFinalizer removes ScalerFinalizer via an optimistic-locked merge patch, re-fetching

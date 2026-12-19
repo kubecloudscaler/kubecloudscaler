@@ -24,9 +24,13 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service"
@@ -183,14 +187,70 @@ func (r *FlowReconciler) initializeChain() service.Handler {
 }
 
 // SetupWithManager sets up the controller with the Manager.
+//
+// The Flow object itself keeps IgnoreDeletionPredicate (generation change or deletion
+// timestamp). Owned K8s and Gcp children get their own predicate — childEnqueuePredicate —
+// so a child status update that actually changes the Flow's rollup enqueues the Flow, while
+// IgnoreDeletionPredicate's generation-only rule would otherwise have ignored it (a status
+// update does not bump the child's own generation).
 func (r *FlowReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.chain = r.initializeChain()
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubecloudscalerv1alpha3.Flow{}).
-		Owns(&kubecloudscalerv1alpha3.K8s{}).
-		Owns(&kubecloudscalerv1alpha3.Gcp{}).
-		WithEventFilter(utils.IgnoreDeletionPredicate()).
+		For(&kubecloudscalerv1alpha3.Flow{}, builder.WithPredicates(utils.IgnoreDeletionPredicate())).
+		Owns(&kubecloudscalerv1alpha3.K8s{}, builder.WithPredicates(childEnqueuePredicate())).
+		Owns(&kubecloudscalerv1alpha3.Gcp{}, builder.WithPredicates(childEnqueuePredicate())).
 		Named("flow").
 		Complete(r)
+}
+
+// childWatchSignature is what determines whether a Flow's rollup (status.resources, Ready)
+// needs to be recomputed after a K8s/Gcp child update: the child's FlowResourceStatus row,
+// built by the same function the status handler uses, plus its Ready reason.
+type childWatchSignature struct {
+	row         kubecloudscalerv1alpha3.FlowResourceStatus
+	readyReason string
+}
+
+// childWatchSignatureOf extracts the watch-relevant status fields from a K8s or Gcp child.
+// ok is false for any other object type, which should not occur given this predicate is
+// only ever registered on Owns(&K8s{}) / Owns(&Gcp{}). The row's Kind is left empty: old and
+// new objects of one event are always the same kind.
+func childWatchSignatureOf(obj client.Object) (childWatchSignature, bool) {
+	child, ok := obj.(shared.ScalerObject)
+	if !ok {
+		return childWatchSignature{}, false
+	}
+
+	sig := childWatchSignature{row: handlers.ChildResourceStatus(child, "")}
+	if ready := meta.FindStatusCondition(child.GetStatus().Conditions, shared.ConditionTypeReady); ready != nil {
+		sig.readyReason = ready.Reason
+	}
+	return sig, true
+}
+
+// childEnqueuePredicate enqueues the owning Flow when a K8s or Gcp child's
+// status.currentPeriod.type, status.currentPeriod.name, the length of
+// status.currentPeriod.successful or .failed, or the Ready condition's status/reason
+// changes, or when the child's metadata.generation changes (a manual edit of the child's spec
+// drifting from what the Flow generated, which the Flow must revert). A metadata-only child
+// update (e.g. an annotation change) does not. Create and delete events always enqueue —
+// predicate.Funcs defaults Create/Delete to true when CreateFunc/DeleteFunc are left unset,
+// so the creation or removal of a child still enqueues the Flow.
+func childEnqueuePredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
+				return true
+			}
+			oldSig, oldOK := childWatchSignatureOf(e.ObjectOld)
+			newSig, newOK := childWatchSignatureOf(e.ObjectNew)
+			if !oldOK || !newOK {
+				// Unexpected object type for this predicate; enqueue rather than silently
+				// drop the event.
+				return true
+			}
+			return oldSig != newSig
+		},
+	}
 }

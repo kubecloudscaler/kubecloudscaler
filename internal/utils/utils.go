@@ -2,6 +2,7 @@
 package utils
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -71,7 +72,7 @@ func SetActivePeriod(
 			curPeriod, err := periodPkg.New(period)
 			if err != nil {
 				logger.Error().Err(err).Msg("unable to load period")
-				return nil, ErrLoadPeriod
+				return nil, fmt.Errorf("%w: %w", ErrLoadPeriod, err)
 			}
 			logger.Debug().Str("period", string(period.Type)).Bool("active", curPeriod.IsActive).Msg("period checked")
 			if curPeriod.IsActive {

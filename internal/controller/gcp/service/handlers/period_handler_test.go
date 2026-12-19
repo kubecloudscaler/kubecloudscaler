@@ -18,20 +18,29 @@ package handlers_test
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service/handlers"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 var _ = Describe("PeriodHandler", func() {
@@ -149,11 +158,15 @@ var _ = Describe("PeriodHandler", func() {
 				},
 			}
 
+			// A true steady state: already noaction, observedGeneration equals generation, and
+			// a Ready condition exists.
 			scaler.Status = common.ScalerStatus{
 				CurrentPeriod: &common.ScalerStatusPeriod{
 					Name: "noaction",
+					Type: "noaction",
 				},
 			}
+			shared.ApplyScalerReady(&scaler.Status, scaler.Generation, "noaction", 0, 0)
 
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
@@ -175,6 +188,16 @@ var _ = Describe("PeriodHandler", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(reconCtx.SkipRemaining).To(BeTrue())
+		})
+
+		It("should NOT skip when a user period is named 'noaction' but typed 'down' (Type-based comparison)", func() {
+			scaler.Spec.Periods[0].Type = common.PeriodTypeDown
+			scaler.Status.CurrentPeriod.Type = string(common.PeriodTypeDown)
+
+			err := periodHandler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.SkipRemaining).To(BeFalse())
 		})
 
 		It("should NOT skip remaining when ShouldFinalize is true", func() {
@@ -238,6 +261,326 @@ var _ = Describe("PeriodHandler", func() {
 		It("should succeed and keep the chain alive so the scaling handler can restore state", func() {
 			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
+		})
+	})
+
+	Context("When period validation fails (invalid period spec)", func() {
+		BeforeEach(func() {
+			scaler.Spec.Periods = []common.ScalerPeriod{
+				{
+					Name: "broken",
+					Type: common.PeriodTypeUp,
+					Time: common.TimePeriod{
+						Recurring: &common.RecurringPeriod{
+							Days:      []common.DayOfWeek{common.DayAll},
+							StartTime: "not-a-time",
+							EndTime:   "also-broken",
+							Once:      ptr.To(false),
+						},
+					},
+				},
+			}
+
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				Build()
+
+			reconCtx = &service.ReconciliationContext{
+				Ctx:       context.Background(),
+				Request:   ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:    k8sClient,
+				Logger:    &logger,
+				Scaler:    scaler,
+				GCPClient: &gcpUtils.ClientSet{},
+			}
+		})
+
+		It("TestGcpPeriodInvalidSetsReady", func() {
+			err := periodHandler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsCriticalError(err)).To(BeTrue())
+
+			persisted := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.Comments).ToNot(BeNil())
+			Expect(*persisted.Status.Comments).ToNot(BeEmpty())
+
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodInvalid))
+			// The message is the evaluation error text, not an empty success/failure count.
+			Expect(cond.Message).To(Equal(*persisted.Status.Comments))
+			Expect(cond.Message).To(ContainSubstring("unable to load period"))
+			Expect(cond.Message).ToNot(ContainSubstring("0 succeeded"))
+		})
+	})
+
+	Context("When the scaler is idle but its status is stale", func() {
+		var idle *kubecloudscalerv1alpha3.Gcp
+
+		// idle is a scaler whose active period is the "noaction" fallback and whose previous
+		// period was already noaction, so only the generation / Ready guard decides whether
+		// the chain still runs.
+		BeforeEach(func() {
+			idle = scaler.DeepCopy()
+			idle.Spec.Periods = nil
+			idle.Status.CurrentPeriod = &common.ScalerStatusPeriod{Name: "noaction", Type: "noaction"}
+		})
+
+		runChain := func() *kubecloudscalerv1alpha3.Gcp {
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(idle).
+				WithStatusSubresource(idle).
+				Build()
+			reconCtx = &service.ReconciliationContext{
+				Ctx:       context.Background(),
+				Request:   ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:    k8sClient,
+				Logger:    &logger,
+				Scaler:    idle.DeepCopy(),
+				GCPClient: &gcpUtils.ClientSet{},
+			}
+
+			periodHandler.SetNext(handlers.NewStatusHandler())
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+
+			persisted := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(k8sClient.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			return persisted
+		}
+
+		It("TestGcpIdleScalerObservedGenerationCatchesUp", func() {
+			idle.Generation = 4
+			shared.ApplyScalerReady(&idle.Status, 3, "noaction", 0, 0)
+
+			persisted := runChain()
+
+			Expect(persisted.Status.ObservedGeneration).To(Equal(int64(4)))
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+			Expect(cond.ObservedGeneration).To(Equal(int64(4)))
+		})
+
+		It("writes Ready for an idle scaler that has none yet", func() {
+			idle.Generation = 2
+			idle.Status.ObservedGeneration = 2
+
+			persisted := runChain()
+
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+		})
+
+		It("TestGcpPeriodInvalidIdleScalerFlipsOnceSpecIsFixed", func() {
+			idle.Generation = 3
+			idle.Status.Comments = ptr.To("unable to load period")
+			shared.ApplyScalerInvalid(&idle.Status, 2, "unable to load period")
+
+			persisted := runChain()
+
+			Expect(persisted.Status.ObservedGeneration).To(Equal(int64(3)))
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+			Expect(persisted.Status.Comments).ToNot(BeNil())
+			Expect(*persisted.Status.Comments).To(Equal("time period processed"))
+		})
+
+		It("recovers from a failed noaction restore, then skips the chain again", func() {
+			idle.Generation = 4
+			idle.Status.CurrentPeriod.Failed = []common.ScalerStatusFailed{
+				{Kind: "vm-instances", Name: "vm-1", Reason: "operation failed"},
+			}
+			shared.ApplyScalerReady(&idle.Status, 4, "noaction", 0, 1)
+
+			// The previous run left failures, so the chain runs and the successful retry
+			// clears them: Ready flips to True/NoAction.
+			persisted := runChain()
+
+			Expect(reconCtx.SkipRemaining).To(BeFalse())
+			Expect(persisted.Status.CurrentPeriod.Failed).To(BeEmpty())
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+
+			// The next reconcile is a true steady state and skips the chain.
+			reconCtx.Scaler = persisted.DeepCopy()
+			reconCtx.SkipRemaining = false
+			reconCtx.RequeueAfter = 0
+			periodHandler.SetNext(nil)
+
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+		})
+
+		It("still skips the chain in a true steady state", func() {
+			idle.Generation = 4
+			shared.ApplyScalerReady(&idle.Status, 4, "noaction", 0, 0)
+			reconCtx = &service.ReconciliationContext{
+				Ctx:       context.Background(),
+				Request:   ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:    fake.NewClientBuilder().WithScheme(scheme).WithObjects(idle).WithStatusSubresource(idle).Build(),
+				Logger:    &logger,
+				Scaler:    idle.DeepCopy(),
+				GCPClient: &gcpUtils.ClientSet{},
+			}
+			periodHandler.SetNext(nil)
+
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+		})
+	})
+
+	Context("When a run-once period was already applied", func() {
+		var (
+			runOnce         *kubecloudscalerv1alpha3.Gcp
+			initialResource string
+		)
+
+		BeforeEach(func() {
+			runOnce = scaler.DeepCopy()
+			runOnce.Generation = 5
+			runOnce.Spec.Periods = []common.ScalerPeriod{
+				{
+					Name: "once-up",
+					Type: common.PeriodTypeUp,
+					Time: common.TimePeriod{
+						Recurring: &common.RecurringPeriod{
+							Days:      []common.DayOfWeek{common.DayAll},
+							StartTime: "00:00",
+							EndTime:   "23:59",
+							Once:      ptr.To(true),
+						},
+					},
+				},
+			}
+
+			active, err := periodPkg.New(&runOnce.Spec.Periods[0])
+			Expect(err).ToNot(HaveOccurred())
+			runOnce.Status.CurrentPeriod = &common.ScalerStatusPeriod{
+				Name:       "once-up",
+				Type:       string(common.PeriodTypeUp),
+				SpecSHA:    active.Hash,
+				Successful: []common.ScalerStatusSuccess{{Kind: "instance", Name: "vm-1"}},
+			}
+		})
+
+		execute := func() *kubecloudscalerv1alpha3.Gcp {
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(runOnce).
+				WithStatusSubresource(runOnce).
+				Build()
+			reconCtx = &service.ReconciliationContext{
+				Ctx:       context.Background(),
+				Request:   ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:    k8sClient,
+				Logger:    &logger,
+				Scaler:    runOnce.DeepCopy(),
+				GCPClient: &gcpUtils.ClientSet{},
+			}
+
+			stored := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(k8sClient.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, stored)).To(Succeed())
+			initialResource = stored.ResourceVersion
+
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+
+			persisted := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(k8sClient.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			return persisted
+		}
+
+		It("refreshes observedGeneration and Ready when the status is stale", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 1, 0)
+
+			persisted := execute()
+
+			Expect(persisted.Status.ObservedGeneration).To(Equal(int64(5)))
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
+			Expect(cond.ObservedGeneration).To(Equal(int64(5)))
+			// The applied results are kept: the period is not scaled again.
+			Expect(persisted.Status.CurrentPeriod).ToNot(BeNil())
+			Expect(persisted.Status.CurrentPeriod.Successful).To(HaveLen(1))
+		})
+
+		newContext := func(c client.Client) {
+			reconCtx = &service.ReconciliationContext{
+				Ctx:       context.Background(),
+				Request:   ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:    c,
+				Logger:    &logger,
+				Scaler:    runOnce.DeepCopy(),
+				GCPClient: &gcpUtils.ClientSet{},
+			}
+		}
+
+		It("requeues the refresh soon when the status write fails", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 1, 0)
+			newContext(fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(runOnce).
+				WithStatusSubresource(runOnce).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						_ context.Context, _ client.Client, _ string, _ client.Object, _ client.Patch,
+						_ ...client.SubResourcePatchOption,
+					) error {
+						return errors.New("status patch failure")
+					},
+				}).
+				Build())
+
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(BeNumerically(">", 0))
+			Expect(reconCtx.RequeueAfter).To(BeNumerically("<=", 5*time.Second))
+		})
+
+		It("does not publish the refresh when the stored generation is newer", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 1, 0)
+			stored := runOnce.DeepCopy()
+			stored.Generation = 6
+			var patches int
+			newContext(fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(stored).
+				WithStatusSubresource(stored).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build())
+
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+			Expect(patches).To(BeZero())
+		})
+
+		It("does not write when the status is already current", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 5, "up", 1, 0)
+
+			persisted := execute()
+
+			Expect(persisted.ResourceVersion).To(Equal(initialResource), "no status patch was sent")
 		})
 	})
 })

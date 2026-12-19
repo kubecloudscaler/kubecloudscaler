@@ -92,7 +92,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `currentPeriod` _[common.ScalerStatusPeriod](#commonscalerstatusperiod)_ |   |   |   |
-| `comments` _string_ |   |   |   |
+| `comments` _string_ | comments is a legacy, one-line human-readable summary. conditions[].message is canonical. |   |   |
+| `observedGeneration` _integer_ | observedGeneration is the spec generation last reconciled. Clients compare it to metadata.generation; a lower value means the status is stale. |   |   |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | conditions describe the scaler health. The only type is Ready. |   |   |
 
 
 
@@ -109,6 +111,7 @@ _Appears in:_
 | `specSHA` _string_ |   |   |   |
 | `name` _string_ |   |   |   |
 | `type` _string_ |   |   |   |
+| `lastTransitionTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#time-v1-meta)_ | lastTransitionTime is when type or name last changed. It is domain state ("down since"), distinct from the Ready condition's lastTransitionTime, which also moves when a failure appears or clears. |   |   |
 | `success` _[common.ScalerStatusSuccess](#commonscalerstatussuccess) array_ |   |   |   |
 | `failed` _[common.ScalerStatusFailed](#commonscalerstatusfailed) array_ |   |   |   |
 
@@ -125,6 +128,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `kind` _string_ |   |   |   |
 | `name` _string_ |   |   |   |
+| `namespace` _string_ | namespace of the scaled object. Empty for cluster-scoped objects and for GCP resources. |   |   |
 | `comment` _string_ |   |   |   |
 
 
@@ -140,6 +144,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `kind` _string_ |   |   |   |
 | `name` _string_ |   |   |   |
+| `namespace` _string_ | namespace of the scaled object. Empty for cluster-scoped objects and for GCP resources. |   |   |
 | `reason` _string_ |   |   |   |
 
 
@@ -314,7 +319,43 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | conditions represent the current state of the Flow resource. Each condition has a unique type and reflects the status of a specific aspect of the resource. Standard condition types include: - "Available": the resource is fully functional - "Progressing": the resource is being created or updated - "Degraded": the resource failed to reach or maintain its desired state The status of each condition is one of True, False, or Unknown. |   |   |
+| `observedGeneration` _integer_ | observedGeneration is the spec generation last reconciled. |   |   |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | conditions describe the Flow health. The only type is Ready. |   |   |
+| `currentPeriod` _[kubecloudscaler.cloud/v1alpha3.FlowPeriodStatus](#kubecloudscalercloudv1alpha3flowperiodstatus)_ | currentPeriod is the parent window, before per-resource delays. |   |   |
+| `resources` _[kubecloudscaler.cloud/v1alpha3.FlowResourceStatus](#kubecloudscalercloudv1alpha3flowresourcestatus) array_ | resources is the latest observation of each owned child. Replaced as a whole. |   |   |
+
+
+
+#### kubecloudscaler.cloud/v1alpha3.FlowPeriodStatus
+
+FlowPeriodStatus defines the current parent period status for a Flow.
+
+_Appears in:_
+- [kubecloudscaler.cloud/v1alpha3.FlowStatus](#kubecloudscalercloudv1alpha3flowstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |   |   |   |
+| `type` _string_ |   |   | Enum: [up down noaction] |
+
+
+
+#### kubecloudscaler.cloud/v1alpha3.FlowResourceStatus
+
+FlowResourceStatus is the latest observation of one owned child of a Flow.
+
+_Appears in:_
+- [kubecloudscaler.cloud/v1alpha3.FlowStatus](#kubecloudscalercloudv1alpha3flowstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | name is the spec.resources.*.name, not the generated child CR name. |   |   |
+| `kind` _string_ | kind is "K8s" or "Gcp". |   | Enum: [K8s Gcp] |
+| `periodType` _string_ |   |   | Enum: [up down noaction] |
+| `periodName` _string_ |   |   |   |
+| `ready` _[ConditionStatus](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#conditionstatus-v1-meta)_ | ready mirrors the child Ready condition status. Empty when the child has no Ready condition yet. |   | Enum: [True False Unknown] |
+| `successCount` _integer_ |   |   |   |
+| `failedCount` _integer_ |   |   |   |
 
 
 

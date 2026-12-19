@@ -24,7 +24,6 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/types"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // FlowProcessor defines the interface for processing flow resources
@@ -73,10 +72,17 @@ type ResourceMapper interface {
 
 // StatusUpdater defines the interface for updating flow status.
 // Returns error only; caller is responsible for requeue timing.
+//
+// flow only identifies the object to write. desired is the status built by the status
+// handler from ctx.ProcessingError and the Flow's K8s/Gcp children:
+//   - desired.ObservedGeneration is the single source of the generation this reconcile
+//     observed. A stored Flow at a newer generation makes UpdateFlowStatus return
+//     shared.ErrStaleGeneration without writing. Every condition in desired.Conditions is
+//     written with this ObservedGeneration.
+//   - desired.Conditions holds the Ready condition computed by RollupFlowReady.
+//   - desired.CurrentPeriod is the parent window, evaluated without per-resource delays.
+//     nil when it could not be evaluated.
+//   - desired.Resources is the latest observation of each child, replaced as a whole.
 type StatusUpdater interface {
-	UpdateFlowStatus(
-		ctx context.Context,
-		flow *kubecloudscalerv1alpha3.Flow,
-		condition metav1.Condition,
-	) error
+	UpdateFlowStatus(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow, desired kubecloudscalerv1alpha3.FlowStatus) error
 }

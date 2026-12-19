@@ -560,10 +560,29 @@ spec:
 
 ## Status Monitoring
 
-The K8s scaler reports its status including successful and failed operations:
+The health of a K8s scaler is reported through the `Ready` condition in `status.conditions`,
+with one of four reasons:
+
+- `Ready=True`, reason `PeriodApplied`: an "up" or "down" period applied with no failures.
+- `Ready=True`, reason `NoAction`: no period is currently active, with no failures.
+- `Ready=False`, reason `ScalingFailed`: at least one object failed to scale.
+- `Ready=False`, reason `PeriodInvalid`: the period spec could not be evaluated; this wins
+  over the failure count. The message is the evaluation error. The reason clears on the next
+  reconcile once the spec is fixed, even while no period is active.
+
+Check `status.conditions[?(@.type=="Ready")]` rather than `status.comments`, which is a
+legacy, best-effort summary kept for backward compatibility:
 
 ```yaml
 status:
+  observedGeneration: 3
+  conditions:
+    - type: Ready
+      status: "False"
+      observedGeneration: 3
+      lastTransitionTime: "2026-02-19T19:00:05Z"
+      reason: ScalingFailed
+      message: "2 succeeded, 1 failed"
   currentPeriod:
     type: down
     name: "night"
@@ -578,22 +597,31 @@ status:
       endTime: "07:00"
       timezone: "Europe/Paris"
     specSHA: abc123def456
+    lastTransitionTime: "2026-02-19T19:00:00Z"
     success:
       - kind: deployments
         name: api-server
+        namespace: apps
         comment: Scaled to 0 replicas
       - kind: deployments
         name: web-frontend
+        namespace: apps
         comment: Scaled to 0 replicas
     failed:
       - kind: deployments
         name: worker-service
+        namespace: apps
         reason: "Deployment not found in namespace"
   comments: "time period processed"
 ```
 
 Outside every period, a run that leaves `failed` entries is retried at every reconcile (every minute) until the restore succeeds.
 With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute until 10 minutes after the deletion, then is deleted at the next reconcile. Meanwhile `comments` reads `restore on delete failed, retrying until <deadline>`, the deadline in RFC 3339 UTC, and the controller logs an error listing the objects it left unrestored when it gives up.
+
+```shell
+# Check scaler health via the Ready condition
+kubectl get k8s my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+```
 
 ## Best Practices
 

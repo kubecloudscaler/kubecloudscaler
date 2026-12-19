@@ -138,20 +138,41 @@ func (m *MockTimeCalculator) GetPeriodDuration(period *common.ScalerPeriod) (tim
 }
 
 // MockStatusUpdater is a mock implementation of the StatusUpdater interface.
-// The last condition passed to UpdateFlowStatus is kept on LastCondition so tests can
-// assert the Reason/Message recorded on the Flow even when the call succeeds.
+// The last arguments passed to UpdateFlowStatus are kept on the LastXxx fields so tests can
+// assert what the handler computed even when the call succeeds.
 type MockStatusUpdater struct {
-	UpdateFlowStatusFunc func(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow, condition metav1.Condition) error
-	LastCondition        *metav1.Condition
-	CallCount            int
+	UpdateFlowStatusFunc func(
+		ctx context.Context,
+		flow *kubecloudscalerv1alpha3.Flow,
+		desired kubecloudscalerv1alpha3.FlowStatus,
+	) error
+	LastStatus        *kubecloudscalerv1alpha3.FlowStatus
+	LastCondition     *metav1.Condition
+	LastGeneration    int64
+	LastCurrentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus
+	LastResources     []kubecloudscalerv1alpha3.FlowResourceStatus
+	CallCount         int
 }
 
-func (m *MockStatusUpdater) UpdateFlowStatus(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow, condition metav1.Condition) error {
+// UpdateFlowStatus records the desired status (and its first condition, the Ready condition
+// the handler builds) and delegates to UpdateFlowStatusFunc when set.
+func (m *MockStatusUpdater) UpdateFlowStatus(
+	ctx context.Context,
+	flow *kubecloudscalerv1alpha3.Flow,
+	desired kubecloudscalerv1alpha3.FlowStatus,
+) error {
 	m.CallCount++
-	copied := condition
-	m.LastCondition = &copied
+	copied := desired.DeepCopy()
+	m.LastStatus = copied
+	m.LastCondition = nil
+	if len(copied.Conditions) > 0 {
+		m.LastCondition = &copied.Conditions[0]
+	}
+	m.LastGeneration = desired.ObservedGeneration
+	m.LastCurrentPeriod = desired.CurrentPeriod
+	m.LastResources = desired.Resources
 	if m.UpdateFlowStatusFunc != nil {
-		return m.UpdateFlowStatusFunc(ctx, flow, condition)
+		return m.UpdateFlowStatusFunc(ctx, flow, desired)
 	}
 	return nil
 }

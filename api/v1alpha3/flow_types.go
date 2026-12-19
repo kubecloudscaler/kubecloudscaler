@@ -93,30 +93,60 @@ type FlowResource struct {
 
 // FlowStatus defines the observed state of Flow.
 type FlowStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the spec generation last reconciled.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the Flow resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// conditions describe the Flow health. The only type is Ready.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// +patchMergeKey=type
+	// +patchStrategy=merge
+	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
+
+	// currentPeriod is the parent window, before per-resource delays.
+	// +optional
+	CurrentPeriod *FlowPeriodStatus `json:"currentPeriod,omitempty"`
+
+	// resources is the latest observation of each owned child. Replaced as a whole.
+	// +listType=atomic
+	// +optional
+	Resources []FlowResourceStatus `json:"resources,omitempty"`
+}
+
+// FlowPeriodStatus defines the current parent period status for a Flow.
+type FlowPeriodStatus struct {
+	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:Enum=up;down;noaction
+	Type string `json:"type,omitempty"`
+}
+
+// FlowResourceStatus is the latest observation of one owned child of a Flow.
+type FlowResourceStatus struct {
+	// name is the spec.resources.*.name, not the generated child CR name.
+	Name string `json:"name"`
+	// kind is "K8s" or "Gcp".
+	// +kubebuilder:validation:Enum=K8s;Gcp
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:Enum=up;down;noaction
+	PeriodType string `json:"periodType,omitempty"`
+	PeriodName string `json:"periodName,omitempty"`
+	// ready mirrors the child Ready condition status. Empty when the child has no Ready condition yet.
+	// +kubebuilder:validation:Enum=True;False;Unknown
+	Ready metav1.ConditionStatus `json:"ready,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	SuccessCount int32 `json:"successCount,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	FailedCount int32 `json:"failedCount,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
+// +kubebuilder:printcolumn:name="Period",type="string",JSONPath=".status.currentPeriod.type"
+// +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
 // Flow is the Schema for the flows API
 type Flow struct {
