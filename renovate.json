@@ -56,8 +56,7 @@
       ],
       "enabled": true,
       "groupName": "kubernetes-group",
-      "separateMinorPatch": true,
-      "automerge": false
+      "separateMinorPatch": true
     },
     {
       "description": "Hold k8s.io 0.38 until controller-runtime v0.26 is published",
@@ -81,15 +80,9 @@
       "allowedVersions": "/^v0\\.25\\./"
     },
     {
-      "description": "kube-openapi follows the Kubernetes/controller-runtime set; independent digest bumps pulled structured-merge-diff v7",
+      "description": "kube-openapi and structured-merge-diff follow the Kubernetes set; independent kube-openapi digest bumps pulled structured-merge-diff v7",
       "matchPackageNames": [
-        "k8s.io/kube-openapi"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "structured-merge-diff major lines follow Kubernetes; do not bump independently",
-      "matchPackageNames": [
+        "k8s.io/kube-openapi",
         "sigs.k8s.io/structured-merge-diff/**"
       ],
       "enabled": false
@@ -114,8 +107,7 @@
         "golangci/golangci-lint",
         "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
       ],
-      "groupName": "golang-group",
-      "automerge": false
+      "groupName": "golang-group"
     },
     {
       "matchUpdateTypes": [
