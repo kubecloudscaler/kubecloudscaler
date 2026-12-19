@@ -9,13 +9,21 @@ import (
 )
 
 // operationCheckInterval is the polling interval for GCP zone operations.
-// A variable (not a constant) so tests can shorten it.
-var operationCheckInterval = 10 * time.Second
+const operationCheckInterval = 10 * time.Second
 
 // WaitForZoneOperation polls ZoneOperations until the operation completes,
 // the polling timeout elapses, or the context is cancelled.
 // The first status check occurs after operationCheckInterval (not immediately).
 func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, operationName, zone string) error {
+	return waitForZoneOperation(ctx, clients, projectID, operationName, zone, operationCheckInterval)
+}
+
+func waitForZoneOperation(
+	ctx context.Context,
+	clients *ClientSet,
+	projectID, operationName, zone string,
+	interval time.Duration,
+) error {
 	if clients == nil {
 		return fmt.Errorf("clients cannot be nil")
 	}
@@ -30,7 +38,7 @@ func WaitForZoneOperation(ctx context.Context, clients *ClientSet, projectID, op
 
 	timer := time.NewTimer(operationTimeout)
 	defer timer.Stop()
-	ticker := time.NewTicker(operationCheckInterval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {

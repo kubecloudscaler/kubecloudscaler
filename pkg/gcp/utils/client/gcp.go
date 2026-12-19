@@ -17,12 +17,6 @@ import (
 // GetClient creates a GCP Compute Engine client
 // It supports authentication via service account key from Kubernetes secret or default credentials
 func GetClient(ctx context.Context, secret *corev1.Secret) (*gcpUtils.ClientSet, error) {
-	cs := &gcpUtils.ClientSet{}
-	// cleanup closes any clients already opened if a later one fails, joining close errors.
-	cleanup := func(createErr error) error {
-		return errors.Join(createErr, cs.Close())
-	}
-
 	// Without a secret, no options are passed and Application Default Credentials are used.
 	var opts []option.ClientOption
 	authDesc := "default credentials"
@@ -37,25 +31,41 @@ func GetClient(ctx context.Context, secret *corev1.Secret) (*gcpUtils.ClientSet,
 		authDesc = "secret credentials"
 	}
 
+	cs, err := NewClientSet(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("with %s: %w", authDesc, err)
+	}
+	return cs, nil
+}
+
+// NewClientSet creates every Compute REST client in a ClientSet with the given options.
+// If a client fails to be created, the clients already opened are closed.
+func NewClientSet(ctx context.Context, opts ...option.ClientOption) (*gcpUtils.ClientSet, error) {
+	cs := &gcpUtils.ClientSet{}
+	// cleanup closes any clients already opened if a later one fails, joining close errors.
+	cleanup := func(createErr error) error {
+		return errors.Join(createErr, cs.Close())
+	}
+
 	var err error
 	cs.Instances, err = compute.NewInstancesRESTClient(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create Instances client with %s: %w", authDesc, err)
+		return nil, fmt.Errorf("failed to create Instances client: %w", err)
 	}
 
 	cs.Regions, err = compute.NewRegionsRESTClient(ctx, opts...)
 	if err != nil {
-		return nil, cleanup(fmt.Errorf("failed to create Regions client with %s: %w", authDesc, err))
+		return nil, cleanup(fmt.Errorf("failed to create Regions client: %w", err))
 	}
 
 	cs.ZoneOperations, err = compute.NewZoneOperationsRESTClient(ctx, opts...)
 	if err != nil {
-		return nil, cleanup(fmt.Errorf("failed to create ZoneOperations client with %s: %w", authDesc, err))
+		return nil, cleanup(fmt.Errorf("failed to create ZoneOperations client: %w", err))
 	}
 
 	cs.InstanceGroupManagers, err = compute.NewInstanceGroupManagersRESTClient(ctx, opts...)
 	if err != nil {
-		return nil, cleanup(fmt.Errorf("failed to create InstanceGroupManagers client with %s: %w", authDesc, err))
+		return nil, cleanup(fmt.Errorf("failed to create InstanceGroupManagers client: %w", err))
 	}
 
 	return cs, nil

@@ -3,19 +3,19 @@ package testutil
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 
-	compute "cloud.google.com/go/compute/apiv1"
+	computepb "cloud.google.com/go/compute/apiv1/computepb"
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
+	"github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils/client"
 )
 
 // Request is a request received by FakeCompute.
@@ -78,24 +78,20 @@ func (f *FakeCompute) set(method, path string, r response) {
 
 // Requests returns the recorded requests matching method and path.
 func (f *FakeCompute) Requests(method, path string) []Request {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []Request
-	for _, r := range f.requests {
-		if r.Method == method && r.Path == path {
-			out = append(out, r)
-		}
-	}
-	return out
+	return f.filter(func(r Request) bool { return r.Method == method && r.Path == path })
 }
 
 // RequestsByMethod returns the recorded requests with the given HTTP method.
 func (f *FakeCompute) RequestsByMethod(method string) []Request {
+	return f.filter(func(r Request) bool { return r.Method == method })
+}
+
+func (f *FakeCompute) filter(keep func(Request) bool) []Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []Request
 	for _, r := range f.requests {
-		if r.Method == method {
+		if keep(r) {
 			out = append(out, r)
 		}
 	}
@@ -120,28 +116,24 @@ func (f *FakeCompute) serve(w http.ResponseWriter, r *http.Request) {
 
 // ClientSet returns a ClientSet whose clients all talk to the fake server.
 func (f *FakeCompute) ClientSet(ctx context.Context) (*gcpUtils.ClientSet, error) {
-	opts := []option.ClientOption{
+	return client.NewClientSet(ctx,
 		option.WithEndpoint(f.server.URL),
 		option.WithoutAuthentication(),
 		option.WithHTTPClient(f.server.Client()),
+	)
+}
+
+// HandleRegion registers GET for the region, listing the given zones as zone URLs.
+func (f *FakeCompute) HandleRegion(project, region string, zones ...string) {
+	urls := make([]string, 0, len(zones))
+	for _, z := range zones {
+		urls = append(urls, "https://www.googleapis.com/compute/v1/projects/"+project+"/zones/"+z)
 	}
-	cs := &gcpUtils.ClientSet{}
-	var errs []error
-	var err error
-	if cs.Instances, err = compute.NewInstancesRESTClient(ctx, opts...); err != nil {
-		errs = append(errs, err)
-	}
-	if cs.Regions, err = compute.NewRegionsRESTClient(ctx, opts...); err != nil {
-		errs = append(errs, err)
-	}
-	if cs.ZoneOperations, err = compute.NewZoneOperationsRESTClient(ctx, opts...); err != nil {
-		errs = append(errs, err)
-	}
-	if cs.InstanceGroupManagers, err = compute.NewInstanceGroupManagersRESTClient(ctx, opts...); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 {
-		return nil, errors.Join(append(errs, cs.Close())...)
-	}
-	return cs, nil
+	f.Handle(http.MethodGet, "/compute/v1/projects/"+project+"/regions/"+region, &computepb.Region{Zones: urls})
+}
+
+// CreatedByMetadata returns instance metadata carrying the created-by key set to url.
+func CreatedByMetadata(url string) *computepb.Metadata {
+	key := "created-by"
+	return &computepb.Metadata{Items: []*computepb.Items{{Key: &key, Value: &url}}}
 }

@@ -22,6 +22,12 @@ var (
 	ErrMIGSelectionRequired = errors.New(
 		"names or labelSelector.matchLabels is required: an empty selection would target every zonal MIG " +
 			"in the region, including GKE node pools")
+
+	// ErrNamesSharedAcrossTypes is returned when names are set for instance-group-managers alongside other types.
+	// Each resource type reads resources.names as its own resource names.
+	ErrNamesSharedAcrossTypes = errors.New(
+		"resources.names cannot be shared between instance-group-managers and other resource types: " +
+			"use a separate Gcp resource per type")
 )
 
 // ValidateLabelSelector rejects label selectors that GCP filtering cannot honor.

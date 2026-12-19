@@ -33,12 +33,10 @@ var _ = Describe("VMInstances.SetState", func() {
 		inst := &computepb.Instance{
 			Name:   ptr.To(name),
 			Status: ptr.To(utils.InstanceRunning),
-			Zone:   ptr.To("https://www.googleapis.com/compute/v1/projects/p/zones/" + zone),
+			Zone:   ptr.To("https://www.googleapis.com/compute/v1/projects/" + project + "/zones/" + zone),
 		}
 		if createdBy != "" {
-			inst.Metadata = &computepb.Metadata{Items: []*computepb.Items{
-				{Key: ptr.To("created-by"), Value: ptr.To(createdBy)},
-			}}
+			inst.Metadata = testutil.CreatedByMetadata(createdBy)
 		}
 		return inst
 	}
@@ -59,9 +57,7 @@ var _ = Describe("VMInstances.SetState", func() {
 			Period:    &period.Period{Type: common.PeriodTypeDown},
 		}
 
-		fake.Handle(http.MethodGet, "/compute/v1/projects/"+project+"/regions/"+region, &computepb.Region{
-			Zones: []string{"https://www.googleapis.com/compute/v1/projects/p/zones/" + zone},
-		})
+		fake.HandleRegion(project, region, zone)
 		fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
 			instance("mig-vm", "projects/p/zones/"+zone+"/instanceGroupManagers/my-mig"),
 			instance("standalone-vm", ""),

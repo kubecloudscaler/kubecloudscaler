@@ -85,7 +85,7 @@ var _ = Describe("Gcp resource selection validation", func() {
 			Types: []common.ResourceKind{common.ResourceVMInstances, common.ResourceInstanceGroupManagers},
 			Names: []string{"my-mig"},
 		}))
-		Expect(err).To(MatchError(ContainSubstring("cannot be shared between instance-group-managers")))
+		Expect(err).To(MatchError(gcpUtils.ErrNamesSharedAcrossTypes))
 	})
 
 	It("accepts instance-group-managers with labelSelector combined with vm-instances", func() {

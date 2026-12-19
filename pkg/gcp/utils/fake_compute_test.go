@@ -37,9 +37,7 @@ func newFake(t *testing.T) (*testutil.FakeCompute, *utils.ClientSet) {
 func instanceCreatedBy(name, createdBy string) *computepb.Instance {
 	inst := &computepb.Instance{Name: ptr.To(name)}
 	if createdBy != "" {
-		inst.Metadata = &computepb.Metadata{Items: []*computepb.Items{
-			{Key: ptr.To("created-by"), Value: ptr.To(createdBy)},
-		}}
+		inst.Metadata = testutil.CreatedByMetadata(createdBy)
 	}
 	return inst
 }
@@ -88,7 +86,6 @@ func TestGetMIGNamesFromInstanceLabels_ListError(t *testing.T) {
 }
 
 func TestWaitForZoneOperation(t *testing.T) {
-	t.Cleanup(utils.SetOperationCheckIntervalForTest(time.Millisecond))
 	opPath := testZonePath + "/operations/op-1"
 
 	tests := []struct {
@@ -124,7 +121,7 @@ func TestWaitForZoneOperation(t *testing.T) {
 			fake, clients := newFake(t)
 			tt.setup(fake)
 
-			err := utils.WaitForZoneOperation(t.Context(), clients, testProject, "op-1", testZone)
+			err := utils.WaitForZoneOperationEvery(t.Context(), clients, testProject, "op-1", testZone, time.Millisecond)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)

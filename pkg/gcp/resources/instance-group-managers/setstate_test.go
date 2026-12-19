@@ -30,7 +30,7 @@ func migPath(zone, mig string) string { return zonePath(zone) + "/instanceGroupM
 
 func managedInstance(name, status, action string) *computepb.ManagedInstance {
 	return &computepb.ManagedInstance{
-		Instance:       ptr.To("https://www.googleapis.com/compute/v1/projects/p/zones/europe-west1-b/instances/" + name),
+		Instance:       ptr.To("https://www.googleapis.com/compute/v1/projects/" + fakeProject + "/zones/" + zoneB + "/instances/" + name),
 		InstanceStatus: ptr.To(status),
 		CurrentAction:  ptr.To(action),
 	}
@@ -60,12 +60,7 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 			Period:    &period.Period{Type: common.PeriodTypeDown},
 		}
 
-		fake.Handle(http.MethodGet, basePath+"/regions/"+fakeRegion, &computepb.Region{
-			Zones: []string{
-				"https://www.googleapis.com/compute/v1/projects/p/zones/" + zoneB,
-				"https://www.googleapis.com/compute/v1/projects/p/zones/" + zoneC,
-			},
-		})
+		fake.HandleRegion(fakeProject, fakeRegion, zoneB, zoneC)
 		fake.Handle(http.MethodGet, zonePath(zoneB)+"/instanceGroupManagers", &computepb.InstanceGroupManagerList{
 			Items: []*computepb.InstanceGroupManager{{Name: ptr.To("mig-a")}, {Name: ptr.To("mig-other")}},
 		})
@@ -187,10 +182,6 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 	})
 
 	Context("with label discovery", func() {
-		createdBy := func(url string) *computepb.Metadata {
-			return &computepb.Metadata{Items: []*computepb.Items{{Key: ptr.To("created-by"), Value: ptr.To(url)}}}
-		}
-
 		BeforeEach(func() {
 			cfg.Names = nil
 			cfg.LabelSelector = &metaV1.LabelSelector{MatchLabels: map[string]string{"env": "dev"}}
@@ -199,9 +190,9 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 
 		It("scales the owning zonal MIG and reports skipped instances", func() {
 			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
-				{Name: ptr.To("vm-1"), Metadata: createdBy("projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a")},
-				{Name: ptr.To("vm-2"), Metadata: createdBy("projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a")},
-				{Name: ptr.To("vm-r"), Metadata: createdBy("projects/p/regions/" + fakeRegion + "/instanceGroupManagers/mig-r")},
+				{Name: ptr.To("vm-1"), Metadata: testutil.CreatedByMetadata("projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a")},
+				{Name: ptr.To("vm-2"), Metadata: testutil.CreatedByMetadata("projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a")},
+				{Name: ptr.To("vm-r"), Metadata: testutil.CreatedByMetadata("projects/p/regions/" + fakeRegion + "/instanceGroupManagers/mig-r")},
 				{Name: ptr.To("vm-s")},
 			}})
 

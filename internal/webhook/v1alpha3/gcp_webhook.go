@@ -83,19 +83,18 @@ func (v *GcpCustomValidator) validateGcp(gcp *kubecloudscalerv1alpha3.Gcp) error
 	}
 
 	res := gcp.Spec.Resources
-	if err := gcpUtils.ValidateLabelSelector(res.LabelSelector); err != nil {
-		return fmt.Errorf("invalid resources.labelSelector: %w", err)
+	if !slices.Contains(res.Types, common.ResourceInstanceGroupManagers) {
+		if err := gcpUtils.ValidateLabelSelector(res.LabelSelector); err != nil {
+			return fmt.Errorf("invalid resources.labelSelector: %w", err)
+		}
+		return nil
 	}
 
-	if slices.Contains(res.Types, common.ResourceInstanceGroupManagers) {
-		if err := gcpUtils.ValidateMIGSelection(res.Names, res.LabelSelector); err != nil {
-			return fmt.Errorf("invalid resources for instance-group-managers: %w", err)
-		}
-		// Each resource type interprets resources.names as its own resource names.
-		if len(res.Names) > 0 && len(res.Types) > 1 {
-			return fmt.Errorf("resources.names cannot be shared between instance-group-managers and other resource types: " +
-				"use a separate Gcp resource per type")
-		}
+	if err := gcpUtils.ValidateMIGSelection(res.Names, res.LabelSelector); err != nil {
+		return fmt.Errorf("invalid resources for instance-group-managers: %w", err)
+	}
+	if len(res.Names) > 0 && len(res.Types) > 1 {
+		return fmt.Errorf("invalid resources: %w", gcpUtils.ErrNamesSharedAcrossTypes)
 	}
 
 	return nil
