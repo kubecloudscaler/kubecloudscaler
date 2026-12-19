@@ -22,7 +22,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -31,6 +34,7 @@ import (
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service/handlers"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 )
 
@@ -238,6 +242,57 @@ var _ = Describe("PeriodHandler", func() {
 		It("should succeed and keep the chain alive so the scaling handler can restore state", func() {
 			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
+		})
+	})
+
+	Context("When period validation fails (invalid period spec)", func() {
+		BeforeEach(func() {
+			scaler.Spec.Periods = []common.ScalerPeriod{
+				{
+					Name: "broken",
+					Type: common.PeriodTypeUp,
+					Time: common.TimePeriod{
+						Recurring: &common.RecurringPeriod{
+							Days:      []common.DayOfWeek{common.DayAll},
+							StartTime: "not-a-time",
+							EndTime:   "also-broken",
+							Once:      ptr.To(false),
+						},
+					},
+				},
+			}
+
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				Build()
+
+			reconCtx = &service.ReconciliationContext{
+				Ctx:       context.Background(),
+				Request:   ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:    k8sClient,
+				Logger:    &logger,
+				Scaler:    scaler,
+				GCPClient: &gcpUtils.ClientSet{},
+			}
+		})
+
+		It("TestGcpPeriodInvalidSetsReady", func() {
+			err := periodHandler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsCriticalError(err)).To(BeTrue())
+
+			persisted := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.Comments).ToNot(BeNil())
+			Expect(*persisted.Status.Comments).ToNot(BeEmpty())
+
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodInvalid))
 		})
 	})
 })
