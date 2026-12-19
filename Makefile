@@ -230,7 +230,7 @@ API2MD = $(LOCALBIN)/api2md
 
 ## Tool Versions
 # renovate: datasource=go depName=sigs.k8s.io/kustomize/kustomize/v5
-KUSTOMIZE_VERSION ?= v5.7.1
+KUSTOMIZE_VERSION ?= v5.8.3
 # renovate: datasource=github-releases depName=kubernetes-sigs/controller-tools
 CONTROLLER_TOOLS_VERSION ?= v0.20.0
 #ENVTEST_VERSION is the version of controller-runtime release branch to fetch the envtest setup script (i.e. release-0.20)
@@ -240,7 +240,7 @@ ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -
 # renovate: datasource=github-releases depName=golangci/golangci-lint
 GOLANGCI_LINT_VERSION ?= v2.16.0
 # renovate: datasource=github-releases depName=arttor/helmify
-HELMIFY_VERSION ?= v0.4.19
+HELMIFY_VERSION ?= v0.4.20
 GEN_CRD_DOCS_VERSION ?= master
 API2MD_VERSION ?= main
 
