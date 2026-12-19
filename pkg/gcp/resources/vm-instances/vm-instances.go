@@ -13,6 +13,8 @@ import (
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 )
 
+const computeInstanceKind = "ComputeInstance"
+
 // SetState scales instances based on the current period
 func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	success := make([]common.ScalerStatusSuccess, 0)
@@ -32,7 +34,7 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 
 	if len(filteredInstances) == 0 {
 		success = append(success, common.ScalerStatusSuccess{
-			Kind:    "ComputeInstance",
+			Kind:    computeInstanceKind,
 			Name:    "",
 			Comment: "No instances found with the label selector",
 		})
@@ -42,7 +44,7 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 	// Process each instance
 	for _, instance := range filteredInstances {
 		status := common.ScalerStatusSuccess{
-			Kind: "ComputeInstance",
+			Kind: computeInstanceKind,
 			Name: instance.GetName(),
 		}
 
@@ -50,7 +52,7 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 		// They are reported as failed so the CR does not look healthy while the VM is not scaled.
 		if gcpUtils.IsInstanceMIGManaged(instance) {
 			failed = append(failed, common.ScalerStatusFailed{
-				Kind: "ComputeInstance",
+				Kind: computeInstanceKind,
 				Name: instance.GetName(),
 				Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type " +
 					"(zonal MIGs only; regional MIGs are not supported)",
@@ -88,7 +90,7 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 		// Apply the state change
 		if err := c.applyInstanceState(ctx, instance, desiredState); err != nil {
 			failed = append(failed, common.ScalerStatusFailed{
-				Kind:   "ComputeInstance",
+				Kind:   computeInstanceKind,
 				Name:   instance.GetName(),
 				Reason: err.Error(),
 			})

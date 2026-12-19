@@ -71,9 +71,9 @@ func newAltinityObject(
 	}}
 }
 
-func fixedPeriod(periodType common.PeriodType, shift time.Duration) *periodPkg.Period {
+func downPeriod(shift time.Duration) *periodPkg.Period {
 	return &periodPkg.Period{
-		Type:      periodType,
+		Type:      common.PeriodTypeDown,
 		IsActive:  true,
 		StartTime: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Add(shift),
 		EndTime:   time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC).Add(shift),
@@ -159,7 +159,7 @@ var _ = Describe("Clickhouse", func() {
 				newAltinityObject(chiGVR, "bad", map[string]any{origKey: "abc"}, map[string]any{"stop": "1"}),
 			)
 
-			success, failed, err := run(clickhouse.NewInstallations, fixedPeriod(common.PeriodTypeDown, 0))
+			success, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "good"}))
@@ -193,7 +193,7 @@ var _ = Describe("Clickhouse", func() {
 		func(second *periodPkg.Period) {
 			setupClient(newAltinityObject(chiGVR, "held", nil, nil))
 
-			success, failed, err := run(clickhouse.NewInstallations, fixedPeriod(common.PeriodTypeDown, 0))
+			success, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
 			Expect(success).To(HaveLen(1))
@@ -209,8 +209,8 @@ var _ = Describe("Clickhouse", func() {
 			Expect(countVerb(dynClient.Actions(), "update")).To(BeZero())
 			Expect(get(chiGVR, "held").GetAnnotations()).To(Equal(before))
 		},
-		Entry("AC3 same period", fixedPeriod(common.PeriodTypeDown, 0)),
-		Entry("AC3 next day", fixedPeriod(common.PeriodTypeDown, 24*time.Hour)),
+		Entry("AC3 same period", downPeriod(0)),
+		Entry("AC3 next day", downPeriod(24*time.Hour)),
 	)
 
 	Context("AC22 down, then the forced restore period of a deleted scaler", func() {
@@ -218,7 +218,7 @@ var _ = Describe("Clickhouse", func() {
 			setupClient(newAltinityObject(chiGVR, "restored", map[string]any{"team": "data"},
 				map[string]any{"configuration": map[string]any{"clusters": []any{map[string]any{"name": "c"}}}}))
 
-			_, failed, err := run(clickhouse.NewInstallations, fixedPeriod(common.PeriodTypeDown, 0))
+			_, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
 			_, found := stopOf(get(chiGVR, "restored"))
@@ -247,7 +247,7 @@ var _ = Describe("Clickhouse", func() {
 				newAltinityObject(chiGVR, "same-name", nil, nil),
 			)
 
-			success, failed, err := run(clickhouse.NewKeeperInstallations, fixedPeriod(common.PeriodTypeDown, 0))
+			success, failed, err := run(clickhouse.NewKeeperInstallations, downPeriod(0))
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
@@ -268,7 +268,7 @@ var _ = Describe("Clickhouse", func() {
 				newAltinityObject(chiGVR, "same-name", nil, nil),
 			)
 
-			success, failed, err := run(clickhouse.NewInstallations, fixedPeriod(common.PeriodTypeDown, 0))
+			success, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
@@ -288,7 +288,7 @@ var _ = Describe("Clickhouse", func() {
 				return true, nil, apierrors.NewNotFound(chiGVR.GroupResource(), "")
 			})
 
-			success, failed, err := run(clickhouse.NewInstallations, fixedPeriod(common.PeriodTypeDown, 0))
+			success, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 
 			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())

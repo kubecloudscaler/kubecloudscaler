@@ -26,7 +26,7 @@ const (
 
 func zonePath(zone string) string { return basePath + "/zones/" + zone }
 
-func migPath(zone, mig string) string { return zonePath(zone) + "/instanceGroupManagers/" + mig }
+func migPath(mig string) string { return zonePath(zoneB) + "/instanceGroupManagers/" + mig }
 
 func managedInstance(name, status, action string) *computepb.ManagedInstance {
 	return &computepb.ManagedInstance{
@@ -65,15 +65,15 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 			Items: []*computepb.InstanceGroupManager{{Name: ptr.To("mig-a")}, {Name: ptr.To("mig-other")}},
 		})
 		fake.Handle(http.MethodGet, zonePath(zoneC)+"/instanceGroupManagers", &computepb.InstanceGroupManagerList{})
-		fake.Handle(http.MethodPost, migPath(zoneB, "mig-a")+"/listManagedInstances",
+		fake.Handle(http.MethodPost, migPath("mig-a")+"/listManagedInstances",
 			&computepb.InstanceGroupManagersListManagedInstancesResponse{
 				ManagedInstances: []*computepb.ManagedInstance{
 					managedInstance("vm-1", "RUNNING", "NONE"),
 					managedInstance("vm-2", "STOPPED", "NONE"),
 				},
 			})
-		fake.Handle(http.MethodPost, migPath(zoneB, "mig-a")+"/stopInstances", &computepb.Operation{Name: ptr.To("op-stop")})
-		fake.Handle(http.MethodPost, migPath(zoneB, "mig-a")+"/startInstances", &computepb.Operation{Name: ptr.To("op-start")})
+		fake.Handle(http.MethodPost, migPath("mig-a")+"/stopInstances", &computepb.Operation{Name: ptr.To("op-stop")})
+		fake.Handle(http.MethodPost, migPath("mig-a")+"/startInstances", &computepb.Operation{Name: ptr.To("op-start")})
 	})
 
 	run := func() ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
@@ -90,12 +90,12 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 		Expect(success[0].Name).To(Equal(zoneB + "/mig-a"))
 		Expect(success[0].Comment).To(Equal("stop requested for 1 instance(s); operation op-stop not awaited"))
 
-		reqs := fake.Requests(http.MethodPost, migPath(zoneB, "mig-a")+"/stopInstances")
+		reqs := fake.Requests(http.MethodPost, migPath("mig-a")+"/stopInstances")
 		Expect(reqs).To(HaveLen(1))
 		Expect(reqs[0].Body).To(ContainSubstring("instances/vm-1"))
 		Expect(reqs[0].Body).NotTo(ContainSubstring("instances/vm-2"))
-		Expect(fake.Requests(http.MethodPost, migPath(zoneB, "mig-a")+"/startInstances")).To(BeEmpty())
-		Expect(fake.Requests(http.MethodPost, migPath(zoneB, "mig-other")+"/listManagedInstances")).To(BeEmpty())
+		Expect(fake.Requests(http.MethodPost, migPath("mig-a")+"/startInstances")).To(BeEmpty())
+		Expect(fake.Requests(http.MethodPost, migPath("mig-other")+"/listManagedInstances")).To(BeEmpty())
 	})
 
 	It("starts stopped instances during an up period", func() {
@@ -106,10 +106,10 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 		Expect(failed).To(BeEmpty())
 		Expect(success[0].Comment).To(Equal("start requested for 1 instance(s); operation op-start not awaited"))
 
-		reqs := fake.Requests(http.MethodPost, migPath(zoneB, "mig-a")+"/startInstances")
+		reqs := fake.Requests(http.MethodPost, migPath("mig-a")+"/startInstances")
 		Expect(reqs).To(HaveLen(1))
 		Expect(reqs[0].Body).To(ContainSubstring("instances/vm-2"))
-		Expect(fake.Requests(http.MethodPost, migPath(zoneB, "mig-a")+"/stopInstances")).To(BeEmpty())
+		Expect(fake.Requests(http.MethodPost, migPath("mig-a")+"/stopInstances")).To(BeEmpty())
 	})
 
 	It("does not mutate in dry-run mode", func() {
@@ -153,7 +153,7 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 	})
 
 	It("reports a MIG whose managed instances cannot be listed", func() {
-		fake.HandleError(http.MethodPost, migPath(zoneB, "mig-a")+"/listManagedInstances", http.StatusForbidden)
+		fake.HandleError(http.MethodPost, migPath("mig-a")+"/listManagedInstances", http.StatusForbidden)
 
 		success, failed, err := run()
 		Expect(err).NotTo(HaveOccurred())
@@ -163,7 +163,7 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 	})
 
 	It("reports a failed mutation with the update permission hint", func() {
-		fake.HandleError(http.MethodPost, migPath(zoneB, "mig-a")+"/stopInstances", http.StatusForbidden)
+		fake.HandleError(http.MethodPost, migPath("mig-a")+"/stopInstances", http.StatusForbidden)
 
 		success, failed, err := run()
 		Expect(err).NotTo(HaveOccurred())
@@ -173,7 +173,7 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 	})
 
 	It("rejects an operation without a name", func() {
-		fake.Handle(http.MethodPost, migPath(zoneB, "mig-a")+"/stopInstances", &computepb.Operation{})
+		fake.Handle(http.MethodPost, migPath("mig-a")+"/stopInstances", &computepb.Operation{})
 
 		_, failed, err := run()
 		Expect(err).NotTo(HaveOccurred())
@@ -202,7 +202,7 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 			Expect(success[0].Name).To(Equal(zoneB + "/mig-a"))
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Reason).To(ContainSubstring("2 of 4 labeled instance(s) are not in a zonal MIG"))
-			Expect(fake.Requests(http.MethodPost, migPath(zoneB, "mig-a")+"/stopInstances")).To(HaveLen(1))
+			Expect(fake.Requests(http.MethodPost, migPath("mig-a")+"/stopInstances")).To(HaveLen(1))
 
 			listReq := fake.Requests(http.MethodGet, zonePath(zoneB)+"/instances")
 			Expect(listReq).To(HaveLen(1))

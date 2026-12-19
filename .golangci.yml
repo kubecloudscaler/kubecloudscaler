@@ -2,7 +2,7 @@ version: "2"
 
 run:
   timeout: 5m
-  go: "1.26"
+  go: "1.27"
   tests: true
   modules-download-mode: readonly
 
@@ -79,6 +79,7 @@ linters:
     goconst:
       min-len: 3 # Minimum 3 characters for a constant
       min-occurrences: 3 # Minimum 3 occurrences
+      ignore-tests: true # Fixture strings in tests are repeated by design
 
     # Gocritic configuration
     gocritic:

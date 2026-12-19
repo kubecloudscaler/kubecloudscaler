@@ -25,6 +25,8 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/resources"
 )
 
+const unknownResource = "N/A"
+
 // ScalingHandler is a handler that scales K8s resources based on the determined period.
 type ScalingHandler struct {
 	next service.Handler
@@ -53,8 +55,8 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 	if err != nil {
 		ctx.Logger.Error().Err(err).Msg("unable to get valid resources")
 		recFailed = append(recFailed, common.ScalerStatusFailed{
-			Kind:   "N/A",
-			Name:   "N/A",
+			Kind:   unknownResource,
+			Name:   unknownResource,
 			Reason: err.Error(),
 		})
 		ctx.SuccessResults = recSuccess
@@ -73,7 +75,7 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 			ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
 			recFailed = append(recFailed, common.ScalerStatusFailed{
 				Kind:   resource,
-				Name:   "N/A",
+				Name:   unknownResource,
 				Reason: err.Error(),
 			})
 			continue
@@ -84,7 +86,7 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 			ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
 			recFailed = append(recFailed, common.ScalerStatusFailed{
 				Kind:   resource,
-				Name:   "N/A",
+				Name:   unknownResource,
 				Reason: err.Error(),
 			})
 			continue

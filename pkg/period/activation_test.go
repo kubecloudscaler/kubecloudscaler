@@ -41,9 +41,9 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 
 	// Helper to build a fixed ScalerPeriod.
 	// All fixed periods default to UTC timezone for deterministic tests.
-	makeFixed := func(start, end string, opts ...func(*common.FixedPeriod)) *common.ScalerPeriod {
+	makeFixed := func(end string, opts ...func(*common.FixedPeriod)) *common.ScalerPeriod {
 		fp := &common.FixedPeriod{
-			StartTime: start,
+			StartTime: "2026-03-09 08:00:00",
 			EndTime:   end,
 			Timezone:  ptr.To("UTC"),
 		}
@@ -79,12 +79,12 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 	utc := time.UTC
 
 	// Monday 2026-03-09 in UTC
-	monday := func(h, m int) time.Time {
-		return time.Date(2026, 3, 9, h, m, 0, 0, utc)
+	monday := func(h int) time.Time {
+		return time.Date(2026, 3, 9, h, 0, 0, 0, utc)
 	}
 	// Tuesday 2026-03-10 in UTC
-	tuesday := func(h, m int) time.Time {
-		return time.Date(2026, 3, 10, h, m, 0, 0, utc)
+	tuesday := func(h int) time.Time {
+		return time.Date(2026, 3, 10, h, 0, 0, 0, utc)
 	}
 
 	DescribeTable("recurring period activation",
@@ -98,7 +98,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// 1. Recurring period active during the window
 		Entry("active during window (Mon 10:00, window 08:00-18:00 on Mon)", testCase{
 			name:     "active-during-window",
-			now:      monday(10, 0),
+			now:      monday(10),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
 			expected: true,
 		}),
@@ -106,7 +106,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// 2. Recurring period inactive outside the window (before start)
 		Entry("inactive before window (Mon 07:00, window 08:00-18:00)", testCase{
 			name:     "inactive-before-window",
-			now:      monday(7, 0),
+			now:      monday(7),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
 			expected: false,
 		}),
@@ -114,7 +114,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// Recurring period inactive outside the window (after end)
 		Entry("inactive after window (Mon 19:00, window 08:00-18:00)", testCase{
 			name:     "inactive-after-window",
-			now:      monday(19, 0),
+			now:      monday(19),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
 			expected: false,
 		}),
@@ -122,7 +122,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// 3. Recurring period inactive on wrong day
 		Entry("inactive on wrong day (Tue, window only Mon)", testCase{
 			name:     "inactive-wrong-day",
-			now:      tuesday(10, 0),
+			now:      tuesday(10),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
 			expected: false,
 		}),
@@ -130,13 +130,13 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// 11. "all" day keyword — active any day
 		Entry("all days active (Mon 10:00, days=all)", testCase{
 			name:     "all-days-mon",
-			now:      monday(10, 0),
+			now:      monday(10),
 			period:   makeRecurring([]common.DayOfWeek{common.DayAll}, "08:00", "18:00"),
 			expected: true,
 		}),
 		Entry("all days active (Tue 10:00, days=all)", testCase{
 			name:     "all-days-tue",
-			now:      tuesday(10, 0),
+			now:      tuesday(10),
 			period:   makeRecurring([]common.DayOfWeek{common.DayAll}, "08:00", "18:00"),
 			expected: true,
 		}),
@@ -144,19 +144,19 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// 9. Reverse period behavior
 		Entry("reverse: inactive during normal window (Mon 10:00)", testCase{
 			name:     "reverse-inactive-during-window",
-			now:      monday(10, 0),
+			now:      monday(10),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00", withReverse),
 			expected: false,
 		}),
 		Entry("reverse: active outside normal window (Mon 07:00)", testCase{
 			name:     "reverse-active-before-window",
-			now:      monday(7, 0),
+			now:      monday(7),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00", withReverse),
 			expected: true,
 		}),
 		Entry("reverse: active after normal window (Mon 19:00)", testCase{
 			name:     "reverse-active-after-window",
-			now:      monday(19, 0),
+			now:      monday(19),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00", withReverse),
 			expected: true,
 		}),
@@ -165,14 +165,14 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// isActive uses After(start) && Before(end), so exactly at start => NOT active
 		Entry("exactly at start time (Mon 08:00:00)", testCase{
 			name:     "exactly-at-start",
-			now:      monday(8, 0),
+			now:      monday(8),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
 			expected: false,
 		}),
 		// End time 18:00 becomes 18:00:59; now=18:00:00 is Before(18:00:59) and After(08:00) => active
 		Entry("exactly at end time (Mon 18:00:00, endTime inclusive +59s)", testCase{
 			name:     "exactly-at-end",
-			now:      monday(18, 0),
+			now:      monday(18),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
 			expected: true,
 		}),
@@ -209,7 +209,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// EndTime 00:00 treated as 23:59 (+59s = 23:59:59)
 		Entry("endTime 00:00 means end of day, active at 22:00", testCase{
 			name:     "end-midnight-active",
-			now:      monday(22, 0),
+			now:      monday(22),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "00:00"),
 			expected: true,
 		}),
@@ -225,7 +225,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		}),
 		Entry("Sunday period inactive on Monday", testCase{
 			name: "sunday-inactive-on-monday",
-			now:  monday(12, 0),
+			now:  monday(12),
 			period: makeRecurring(
 				[]common.DayOfWeek{common.DaySunday}, "08:00", "18:00",
 			),
@@ -245,7 +245,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		Entry("fixed active during window", testCase{
 			name:     "fixed-active",
 			now:      time.Date(2026, 3, 9, 14, 0, 0, 0, utc),
-			period:   makeFixed("2026-03-09 08:00:00", "2026-03-09 18:00:00"),
+			period:   makeFixed("2026-03-09 18:00:00"),
 			expected: true,
 		}),
 
@@ -253,7 +253,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		Entry("fixed inactive before start", testCase{
 			name:     "fixed-before-start",
 			now:      time.Date(2026, 3, 9, 6, 0, 0, 0, utc),
-			period:   makeFixed("2026-03-09 08:00:00", "2026-03-09 18:00:00"),
+			period:   makeFixed("2026-03-09 18:00:00"),
 			expected: false,
 		}),
 
@@ -261,7 +261,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		Entry("fixed inactive after end", testCase{
 			name:     "fixed-after-end",
 			now:      time.Date(2026, 3, 9, 19, 0, 0, 0, utc),
-			period:   makeFixed("2026-03-09 08:00:00", "2026-03-09 18:00:00"),
+			period:   makeFixed("2026-03-09 18:00:00"),
 			expected: false,
 		}),
 
@@ -269,7 +269,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		Entry("fixed multi-day active on second day", testCase{
 			name:     "fixed-multi-day-active",
 			now:      time.Date(2026, 3, 10, 10, 0, 0, 0, utc),
-			period:   makeFixed("2026-03-09 08:00:00", "2026-03-10 18:00:00"),
+			period:   makeFixed("2026-03-10 18:00:00"),
 			expected: true,
 		}),
 
@@ -278,7 +278,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			name: "fixed-tz-active",
 			// 14:00 UTC = 15:00 Europe/Paris (CET +1)
 			now:      time.Date(2026, 3, 9, 14, 0, 0, 0, utc),
-			period:   makeFixed("2026-03-09 08:00:00", "2026-03-09 18:00:00", withFixedTimezone("Europe/Paris")),
+			period:   makeFixed("2026-03-09 18:00:00", withFixedTimezone("Europe/Paris")),
 			expected: true,
 		}),
 
@@ -286,7 +286,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		Entry("fixed exactly at start", testCase{
 			name:     "fixed-exactly-start",
 			now:      time.Date(2026, 3, 9, 8, 0, 0, 0, utc),
-			period:   makeFixed("2026-03-09 08:00:00", "2026-03-09 18:00:00"),
+			period:   makeFixed("2026-03-09 18:00:00"),
 			expected: false,
 		}),
 	)
@@ -302,13 +302,13 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// 8. Once period behavior — once flag is propagated; IsActive still determined by time
 		Entry("recurring once active during window", testCase{
 			name:     "once-active",
-			now:      monday(10, 0),
+			now:      monday(10),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00", withOnce),
 			expected: true,
 		}),
 		Entry("recurring once inactive outside window", testCase{
 			name:     "once-inactive",
-			now:      monday(7, 0),
+			now:      monday(7),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00", withOnce),
 			expected: false,
 		}),
@@ -316,7 +316,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 
 	Describe("once flag value on result", func() {
 		It("should propagate once=true to result", func() {
-			clock := fakeClock{now: monday(10, 0)}
+			clock := fakeClock{now: monday(10)}
 			sp := makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00", withOnce)
 			result, err := period.NewWithClock(sp, clock)
 			Expect(err).ToNot(HaveOccurred())
@@ -325,7 +325,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		})
 
 		It("should propagate once=false to result", func() {
-			clock := fakeClock{now: monday(10, 0)}
+			clock := fakeClock{now: monday(10)}
 			rp := &common.RecurringPeriod{
 				Days:      []common.DayOfWeek{common.DayMonday},
 				StartTime: "08:00",
@@ -347,7 +347,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 
 		It("should propagate fixed once=true to result", func() {
 			clock := fakeClock{now: time.Date(2026, 3, 9, 10, 0, 0, 0, utc)}
-			sp := makeFixed("2026-03-09 08:00:00", "2026-03-09 18:00:00", withFixedOnce)
+			sp := makeFixed("2026-03-09 18:00:00", withFixedOnce)
 			result, err := period.NewWithClock(sp, clock)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.Once).ToNot(BeNil())
@@ -414,7 +414,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		// The code explicitly does NOT support overnight periods for recurring.
 		// startTime > endTime => ErrStartAfterEnd
 		It("should return ErrStartAfterEnd for 22:00-06:00", func() {
-			clock := fakeClock{now: monday(23, 0)}
+			clock := fakeClock{now: monday(23)}
 			sp := makeRecurring([]common.DayOfWeek{common.DayMonday}, "22:00", "06:00")
 			_, err := period.NewWithClock(sp, clock)
 			Expect(err).To(Equal(period.ErrStartAfterEnd))
@@ -439,7 +439,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			// 7. Overnight via reverse: 07:00-22:00 reverse=true => active outside 07:00-22:00
 			Entry("reverse overnight: active at 23:00", testCase{
 				name: "reverse-overnight-23",
-				now:  monday(23, 0),
+				now:  monday(23),
 				period: makeRecurring(
 					[]common.DayOfWeek{common.DayMonday}, "07:00", "22:00", withReverse,
 				),
@@ -447,7 +447,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			}),
 			Entry("reverse overnight: active at 02:00", testCase{
 				name: "reverse-overnight-02",
-				now:  monday(2, 0),
+				now:  monday(2),
 				period: makeRecurring(
 					[]common.DayOfWeek{common.DayMonday}, "07:00", "22:00", withReverse,
 				),
@@ -455,7 +455,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			}),
 			Entry("reverse overnight: inactive at 10:00 (inside daytime window)", testCase{
 				name: "reverse-overnight-10",
-				now:  monday(10, 0),
+				now:  monday(10),
 				period: makeRecurring(
 					[]common.DayOfWeek{common.DayMonday}, "07:00", "22:00", withReverse,
 				),
@@ -466,7 +466,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 
 	Describe("start and end time boundaries", func() {
 		It("should set correct StartTime and EndTime on the result", func() {
-			clock := fakeClock{now: monday(12, 0)}
+			clock := fakeClock{now: monday(12)}
 			sp := makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:30", "17:45")
 			result, err := period.NewWithClock(sp, clock)
 			Expect(err).ToNot(HaveOccurred())

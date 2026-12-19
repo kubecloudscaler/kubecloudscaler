@@ -100,7 +100,3 @@ type GcpList struct {
 func (g *Gcp) GetStatus() *common.ScalerStatus {
 	return &g.Status
 }
-
-func init() {
-	SchemeBuilder.Register(&Gcp{}, &GcpList{})
-}

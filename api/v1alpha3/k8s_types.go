@@ -95,7 +95,3 @@ type K8sList struct {
 func (k *K8s) GetStatus() *common.ScalerStatus {
 	return &k.Status
 }
-
-func init() {
-	SchemeBuilder.Register(&K8s{}, &K8sList{})
-}

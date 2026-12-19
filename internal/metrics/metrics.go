@@ -26,6 +26,7 @@ import (
 
 const (
 	metricNamespace = "kubecloudscaler"
+	labelController = "controller"
 
 	// ControllerK8sScaler is the Prometheus controller label for the K8s scaler.
 	ControllerK8sScaler = "k8s_scaler"
@@ -87,7 +88,7 @@ var (
 			Name:      "reconcile_total",
 			Help:      "Total number of reconciliations by controller and result (success, critical_error, recoverable_error).",
 		},
-		[]string{"controller", "result"},
+		[]string{labelController, "result"},
 	)
 
 	reconcileDurationSeconds = prometheus.NewHistogramVec(
@@ -97,7 +98,7 @@ var (
 			Help:      "Duration of reconciliation in seconds by controller.",
 			Buckets:   prometheus.ExponentialBuckets(0.001, 2.5, 12),
 		},
-		[]string{"controller"},
+		[]string{labelController},
 	)
 
 	scalingOperationsTotal = prometheus.NewCounterVec(
@@ -106,7 +107,7 @@ var (
 			Name:      "scaling_operations_total",
 			Help:      "Total number of scaling operations by controller, resource kind, and result (success, failed).",
 		},
-		[]string{"controller", "resource_kind", "result"},
+		[]string{labelController, "resource_kind", "result"},
 	)
 
 	periodActivationsTotal = prometheus.NewCounterVec(
@@ -115,7 +116,7 @@ var (
 			Name:      "period_activations_total",
 			Help:      "Total number of times a period was set as active by controller and period type (up, down, noaction).",
 		},
-		[]string{"controller", "period_type"},
+		[]string{labelController, "period_type"},
 	)
 )
 

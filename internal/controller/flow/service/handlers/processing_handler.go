@@ -22,6 +22,8 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service"
 )
 
+const conditionTypeProcessed = "Processed"
+
 // ProcessingHandler delegates flow processing to the FlowProcessor service.
 // It validates the flow, maps resources, and creates K8s/GCP child resources.
 //
@@ -47,14 +49,14 @@ func (h *ProcessingHandler) Execute(ctx *service.FlowReconciliationContext) erro
 		}
 		ctx.ProcessingError = err
 		ctx.Condition = &metav1.Condition{
-			Type:    "Processed",
+			Type:    conditionTypeProcessed,
 			Status:  metav1.ConditionFalse,
 			Reason:  string(reason),
 			Message: err.Error(),
 		}
 	} else {
 		ctx.Condition = &metav1.Condition{
-			Type:    "Processed",
+			Type:    conditionTypeProcessed,
 			Status:  metav1.ConditionTrue,
 			Reason:  "ProcessingSucceeded",
 			Message: "Flow processed successfully",
