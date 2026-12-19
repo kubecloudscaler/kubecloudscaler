@@ -105,7 +105,7 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 			meta.SetStatusCondition(&latest.Status.Conditions, condition)
 		}
 
-		if flowStatusEqual(*original, latest.Status) {
+		if apiequality.Semantic.DeepEqual(*original, latest.Status) {
 			return nil
 		}
 
@@ -140,12 +140,6 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 	}
 
 	return nil
-}
-
-// flowStatusEqual reports whether a and b are semantically equal, so UpdateFlowStatus can
-// skip the status patch when the desired status is unchanged from the current one.
-func flowStatusEqual(a, b kubecloudscalerv1alpha3.FlowStatus) bool {
-	return apiequality.Semantic.DeepEqual(a, b)
 }
 
 // RollupFlowReady computes the Flow Ready condition from its owned children and whether

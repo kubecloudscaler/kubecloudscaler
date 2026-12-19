@@ -21,9 +21,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
@@ -34,13 +32,6 @@ import (
 	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/resources"
 )
-
-// RequeueDelaySeconds is the delay in seconds before requeuing a run-once period.
-const RequeueDelaySeconds = 5
-
-// MinRequeueAfter is the minimum requeue delay applied when the computed value is non-positive
-// (e.g. a run-once period that has already ended). Prevents hot-looping on immediate requeue.
-const MinRequeueAfter = 30 * time.Second
 
 // PeriodHandler is a handler that validates and determines the current time period for scaling operations.
 type PeriodHandler struct {
@@ -164,10 +155,10 @@ func (h *PeriodHandler) handleRunOnce(ctx *service.ReconciliationContext, period
 		}
 	}
 	if ctx.RequeueAfter == 0 {
-		d := time.Until(period.EndTime.Add(RequeueDelaySeconds * time.Second))
+		d := time.Until(period.EndTime.Add(shared.RunOnceRequeueDelay))
 		if d <= 0 {
 			// Period already ended — avoid an immediate-requeue hot loop.
-			d = MinRequeueAfter
+			d = shared.MinRequeueAfter
 		}
 		ctx.RequeueAfter = d
 	}
@@ -212,38 +203,16 @@ func patchPeriodInvalidStatus(ctx *service.ReconciliationContext, comments *stri
 	})
 }
 
-// patchScalerStatus applies mutate to a freshly fetched scaler and persists the result via a
-// status-subresource patch with optimistic locking + retry on conflict. The patch is skipped
-// when mutate leaves the status semantically unchanged. Two outcomes are treated as a no-op:
-// NotFound from the inner Get (the scaler was deleted between FetchHandler and here; there is
-// nothing to patch), and a stored generation newer than the one this reconcile observed (the
-// spec changed concurrently; the generation change re-enqueues the object, and writing now
-// would publish a status built from the older spec), same guard as persistStatus.
+// patchScalerStatus applies mutate to a freshly fetched scaler and persists it through
+// shared.PatchScalerStatus. Two outcomes are treated as a no-op: NotFound (the scaler was
+// deleted between FetchHandler and here; there is nothing to patch), and a stored generation
+// newer than the one this reconcile observed (the spec changed concurrently; the generation
+// change re-enqueues the object), same guard as persistStatus.
 func patchScalerStatus(ctx *service.ReconciliationContext, mutate func(status *common.ScalerStatus)) error {
-	generation := ctx.Scaler.Generation
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &kubecloudscalerv1alpha3.K8s{}
-		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
-			return err
-		}
-		if latest.Generation > generation {
-			return shared.NewStaleGenerationError(generation, latest.Generation)
-		}
-		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		original := latest.Status.DeepCopy()
-
-		mutate(&latest.Status)
-
-		if shared.ScalerStatusEqual(*original, latest.Status) {
-			return nil
-		}
-		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
-	})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	if errors.Is(err, shared.ErrStaleGeneration) {
-		ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+	err := shared.PatchScalerStatus(ctx.Ctx, ctx.Client, ctx.Request.NamespacedName,
+		func() *kubecloudscalerv1alpha3.K8s { return &kubecloudscalerv1alpha3.K8s{} },
+		ctx.Scaler.Generation, mutate)
+	if apierrors.IsNotFound(err) || shared.SkipStaleGeneration(ctx.Logger, err) {
 		return nil
 	}
 	return err

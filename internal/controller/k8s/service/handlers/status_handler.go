@@ -17,7 +17,6 @@ limitations under the License.
 package handlers
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -60,8 +59,7 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	}
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
-		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+		if shared.SkipStaleGeneration(ctx.Logger, err) {
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -141,8 +139,7 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Time("deadline", deadline).
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
-		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+		if shared.SkipStaleGeneration(ctx.Logger, err) {
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -188,38 +185,19 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	successCount := len(ctx.SuccessResults)
 	now := metav1.Now()
 
-	// Retry re-fetches the latest object inside the closure so each attempt builds its patch
-	// base from fresh state, and so PreservePeriodTransition sees the still-persisted previous
-	// period (ctx.Scaler.Status.CurrentPeriod was already overwritten in place by PeriodHandler
+	// The helper re-fetches the latest object on each attempt, which is also how
+	// PreservePeriodTransition sees the still-persisted previous period
+	// (ctx.Scaler.Status.CurrentPeriod was already overwritten in place by PeriodHandler
 	// earlier in the chain).
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &kubecloudscalerv1alpha3.K8s{}
-		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
-			return err
-		}
-
-		if latest.Generation > generation {
-			// The spec changed after this reconcile started. Publishing a status built from
-			// the generation we observed would be stale; the generation change already
-			// re-enqueues the object, so give up instead of retrying.
-			return shared.NewStaleGenerationError(generation, latest.Generation)
-		}
-
-		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		original := latest.Status.DeepCopy()
-
-		nextPeriod := desiredPeriod.DeepCopy()
-		shared.PreservePeriodTransition(latest.Status.CurrentPeriod, nextPeriod, now)
-		latest.Status.CurrentPeriod = nextPeriod
-		latest.Status.Comments = ptr.To(comments)
-		shared.ApplyScalerReady(&latest.Status, generation, periodType, successCount, failedCount)
-
-		if shared.ScalerStatusEqual(*original, latest.Status) {
-			return nil
-		}
-
-		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
-	})
+	return shared.PatchScalerStatus(ctx.Ctx, ctx.Client, ctx.Request.NamespacedName,
+		func() *kubecloudscalerv1alpha3.K8s { return &kubecloudscalerv1alpha3.K8s{} },
+		generation, func(status *common.ScalerStatus) {
+			nextPeriod := desiredPeriod.DeepCopy()
+			shared.PreservePeriodTransition(status.CurrentPeriod, nextPeriod, now)
+			status.CurrentPeriod = nextPeriod
+			status.Comments = ptr.To(comments)
+			shared.ApplyScalerReady(status, generation, periodType, successCount, failedCount)
+		})
 }
 
 // patchRemoveFinalizer removes ScalerFinalizer via an optimistic-locked merge patch, re-fetching

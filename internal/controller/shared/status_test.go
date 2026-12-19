@@ -176,22 +176,3 @@ func TestPreservePeriodTransition(t *testing.T) {
 		assert.Equal(t, now, *next.LastTransitionTime)
 	})
 }
-
-func TestScalerStatusEqual(t *testing.T) {
-	t.Parallel()
-
-	comments := "down"
-	a := common.ScalerStatus{
-		ObservedGeneration: 1,
-		Comments:           &comments,
-	}
-	b := common.ScalerStatus{
-		ObservedGeneration: 1,
-		Comments:           &comments,
-	}
-
-	assert.True(t, ScalerStatusEqual(a, b))
-
-	b.ObservedGeneration = 2
-	assert.False(t, ScalerStatusEqual(a, b))
-}

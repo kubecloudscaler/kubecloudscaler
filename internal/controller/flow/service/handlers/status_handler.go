@@ -161,13 +161,6 @@ func (h *StatusHandler) SetNext(next service.Handler) {
 	h.next = next
 }
 
-// childStatusGetter is implemented by *kubecloudscalerv1alpha3.K8s and *.Gcp, letting
-// collectChildResourceStatuses read either kind's status without a type switch per field.
-type childStatusGetter interface {
-	client.Object
-	GetStatus() *common.ScalerStatus
-}
-
 // collectChildResourceStatuses lists the K8s and Gcp children of ctx.Flow (selected by
 // the "flow" label ResourceCreatorService stamps on every child it creates) and builds one
 // FlowResourceStatus per child. The result is sorted by Kind, then Name: the manager's cached
@@ -188,10 +181,10 @@ func collectChildResourceStatuses(ctx *service.FlowReconciliationContext) ([]kub
 
 	resources := make([]kubecloudscalerv1alpha3.FlowResourceStatus, 0, len(k8sList.Items)+len(gcpList.Items))
 	for i := range k8sList.Items {
-		resources = append(resources, childResourceStatus(&k8sList.Items[i], "K8s"))
+		resources = append(resources, ChildResourceStatus(&k8sList.Items[i], "K8s"))
 	}
 	for i := range gcpList.Items {
-		resources = append(resources, childResourceStatus(&gcpList.Items[i], "Gcp"))
+		resources = append(resources, ChildResourceStatus(&gcpList.Items[i], "Gcp"))
 	}
 
 	slices.SortStableFunc(resources, func(a, b kubecloudscalerv1alpha3.FlowResourceStatus) int {
@@ -201,9 +194,11 @@ func collectChildResourceStatuses(ctx *service.FlowReconciliationContext) ([]kub
 	return resources, nil
 }
 
-// childResourceStatus builds one FlowResourceStatus row from a child's labels and status.
-// Ready is left at its zero value ("") when the child has no Ready condition yet.
-func childResourceStatus(obj childStatusGetter, kind string) kubecloudscalerv1alpha3.FlowResourceStatus {
+// ChildResourceStatus builds one FlowResourceStatus row from a child's labels and status.
+// Ready is left at its zero value ("") when the child has no Ready condition yet. The Flow
+// controller's child watch predicate compares these rows too, so a change to any published
+// field re-enqueues the Flow.
+func ChildResourceStatus(obj shared.ScalerObject, kind string) kubecloudscalerv1alpha3.FlowResourceStatus {
 	status := obj.GetStatus()
 
 	row := kubecloudscalerv1alpha3.FlowResourceStatus{

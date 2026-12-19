@@ -17,14 +17,20 @@ limitations under the License.
 package shared
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	"github.com/rs/zerolog"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 const (
@@ -52,9 +58,6 @@ const (
 	// validation, period evaluation, or any other failure while creating its children
 	// (including transient API errors). The message carries the actual cause.
 	ReasonInvalidFlow = "InvalidFlow"
-
-	// noactionPeriodType is the domain period type for "no active period".
-	noactionPeriodType = "noaction"
 
 	// StaleGenerationRequeueAfter is the delay before retrying a status write that was
 	// abandoned because the object moved to a newer generation. The generation-change event
@@ -106,7 +109,7 @@ func ApplyScalerReady(status *common.ScalerStatus, generation int64, periodType 
 	case failed > 0:
 		condStatus = metav1.ConditionFalse
 		reason = ReasonScalingFailed
-	case periodType == noactionPeriodType:
+	case periodType == periodPkg.NoactionPeriodName:
 		reason = ReasonNoAction
 	}
 
@@ -170,8 +173,61 @@ func PreservePeriodTransition(previous, next *common.ScalerStatusPeriod, now met
 	next.LastTransitionTime = &now
 }
 
-// ScalerStatusEqual reports whether a and b are semantically equal, so callers can skip the
-// status patch when the desired status is unchanged from the current one.
-func ScalerStatusEqual(a, b common.ScalerStatus) bool {
-	return equality.Semantic.DeepEqual(a, b)
+// ScalerObject is a scaler custom resource (*v1alpha3.K8s or *v1alpha3.Gcp) whose status is
+// a common.ScalerStatus.
+type ScalerObject interface {
+	client.Object
+	GetStatus() *common.ScalerStatus
+}
+
+// PatchScalerStatus fetches the scaler at key into a fresh newObj(), applies mutate to its
+// status, and persists the result via a status-subresource merge patch with optimistic
+// locking, re-fetching and retrying on 409 conflicts. The patch is skipped when mutate leaves
+// the status semantically unchanged. When the stored object is at a newer metadata.generation
+// than generation (the one this reconcile observed), the write is abandoned with
+// ErrStaleGeneration: publishing a status built from the older spec would be wrong. Get
+// errors, NotFound included, are returned unchanged.
+func PatchScalerStatus[T ScalerObject](
+	ctx context.Context,
+	c client.Client,
+	key client.ObjectKey,
+	newObj func() T,
+	generation int64,
+	mutate func(status *common.ScalerStatus),
+) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := newObj()
+		if err := c.Get(ctx, key, latest); err != nil {
+			return err
+		}
+		if latest.GetGeneration() > generation {
+			return NewStaleGenerationError(generation, latest.GetGeneration())
+		}
+
+		base, ok := latest.DeepCopyObject().(client.Object)
+		if !ok {
+			return fmt.Errorf("deep copy of %T is not a client.Object", latest)
+		}
+		patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+		status := latest.GetStatus()
+		original := status.DeepCopy()
+
+		mutate(status)
+
+		if equality.Semantic.DeepEqual(*original, *status) {
+			return nil
+		}
+		return c.Status().Patch(ctx, latest, patch)
+	})
+}
+
+// SkipStaleGeneration reports whether err is ErrStaleGeneration and, if so, logs it at Info.
+// Such a status write was abandoned because the spec changed during the reconcile; the
+// generation change re-enqueues the object, so the caller treats it as a no-op.
+func SkipStaleGeneration(logger *zerolog.Logger, err error) bool {
+	if !errors.Is(err, ErrStaleGeneration) {
+		return false
+	}
+	logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+	return true
 }

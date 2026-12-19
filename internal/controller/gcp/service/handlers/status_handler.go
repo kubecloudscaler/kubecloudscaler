@@ -17,10 +17,10 @@ limitations under the License.
 package handlers
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
@@ -69,8 +69,7 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	}
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
-		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+		if shared.SkipStaleGeneration(ctx.Logger, err) {
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -143,8 +142,7 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Time("deadline", deadline).
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
-		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+		if shared.SkipStaleGeneration(ctx.Logger, err) {
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -218,7 +216,7 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 		latest.Status.Comments = ptr.To(comments)
 		shared.ApplyScalerReady(&latest.Status, generation, periodType, successCount, failedCount)
 
-		if shared.ScalerStatusEqual(*original, latest.Status) {
+		if equality.Semantic.DeepEqual(*original, latest.Status) {
 			return nil
 		}
 

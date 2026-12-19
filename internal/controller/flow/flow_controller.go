@@ -25,7 +25,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -33,7 +32,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service/handlers"
@@ -206,45 +204,26 @@ func (r *FlowReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// childWatchSignature is the subset of a K8s/Gcp child's status that determines whether a
-// Flow's rollup (status.resources, Ready) needs to be recomputed: two children with equal
-// signatures produce identical FlowResourceStatus / RollupFlowReady output, so comparing
-// this struct is sufficient to decide whether a status update is worth an enqueue. Every
-// status field a FlowResourceStatus row publishes is in it.
+// childWatchSignature is what determines whether a Flow's rollup (status.resources, Ready)
+// needs to be recomputed after a K8s/Gcp child update: the child's FlowResourceStatus row,
+// built by the same function the status handler uses, plus its Ready reason.
 type childWatchSignature struct {
-	periodType   string
-	periodName   string
-	successCount int
-	failedCount  int
-	readyStatus  metav1.ConditionStatus
-	readyReason  string
-}
-
-// childStatusGetter is implemented by *kubecloudscalerv1alpha3.K8s and *.Gcp.
-type childStatusGetter interface {
-	client.Object
-	GetStatus() *common.ScalerStatus
+	row         kubecloudscalerv1alpha3.FlowResourceStatus
+	readyReason string
 }
 
 // childWatchSignatureOf extracts the watch-relevant status fields from a K8s or Gcp child.
 // ok is false for any other object type, which should not occur given this predicate is
-// only ever registered on Owns(&K8s{}) / Owns(&Gcp{}).
+// only ever registered on Owns(&K8s{}) / Owns(&Gcp{}). The row's Kind is left empty: old and
+// new objects of one event are always the same kind.
 func childWatchSignatureOf(obj client.Object) (childWatchSignature, bool) {
-	getter, ok := obj.(childStatusGetter)
+	child, ok := obj.(shared.ScalerObject)
 	if !ok {
 		return childWatchSignature{}, false
 	}
 
-	status := getter.GetStatus()
-	sig := childWatchSignature{}
-	if status.CurrentPeriod != nil {
-		sig.periodType = status.CurrentPeriod.Type
-		sig.periodName = status.CurrentPeriod.Name
-		sig.successCount = len(status.CurrentPeriod.Successful)
-		sig.failedCount = len(status.CurrentPeriod.Failed)
-	}
-	if ready := meta.FindStatusCondition(status.Conditions, shared.ConditionTypeReady); ready != nil {
-		sig.readyStatus = ready.Status
+	sig := childWatchSignature{row: handlers.ChildResourceStatus(child, "")}
+	if ready := meta.FindStatusCondition(child.GetStatus().Conditions, shared.ConditionTypeReady); ready != nil {
 		sig.readyReason = ready.Reason
 	}
 	return sig, true
