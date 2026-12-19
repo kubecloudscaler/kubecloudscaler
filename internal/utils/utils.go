@@ -103,7 +103,17 @@ func HasFailures(cp *common.ScalerStatusPeriod) bool {
 }
 
 // HoldFinalizerForRestore reports whether a scaler being deleted keeps its finalizer so a failed
-// restoreOnDelete restore is retried, until RestoreOnDeleteTimeout after deletedAt.
+// restoreOnDelete restore is retried, until RestoreOnDeleteDeadline.
 func HoldFinalizerForRestore(restoreOnDelete bool, failed []common.ScalerStatusFailed, deletedAt *metav1.Time) bool {
-	return restoreOnDelete && len(failed) > 0 && deletedAt != nil && time.Since(deletedAt.Time) < RestoreOnDeleteTimeout
+	return restoreOnDelete && len(failed) > 0 && deletedAt != nil && time.Now().Before(RestoreOnDeleteDeadline(deletedAt))
+}
+
+// RestoreOnDeleteDeadline is the time past which a deleted scaler stops retrying a failed restore.
+func RestoreOnDeleteDeadline(deletedAt *metav1.Time) time.Time {
+	return deletedAt.Add(RestoreOnDeleteTimeout)
+}
+
+// RestoreOnDeleteComment is the status comment of a deleted scaler holding its finalizer until deadline.
+func RestoreOnDeleteComment(deadline time.Time) string {
+	return "restore on delete failed, retrying until " + deadline.UTC().Format(time.RFC3339)
 }

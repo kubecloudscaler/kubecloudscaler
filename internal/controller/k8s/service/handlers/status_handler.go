@@ -17,8 +17,6 @@ limitations under the License.
 package handlers
 
 import (
-	"time"
-
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
@@ -51,12 +49,10 @@ func NewStatusHandler() service.Handler {
 //   - Otherwise: Updates status with success/failure results, sets requeue
 func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	// Handle finalizer cleanup if the object is being deleted
-	if ctx.ShouldFinalize && utils.HoldFinalizerForRestore(
-		ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp) {
-		return h.holdFinalizer(ctx)
-	}
-
 	if ctx.ShouldFinalize {
+		if utils.HoldFinalizerForRestore(ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp) {
+			return h.holdFinalizer(ctx)
+		}
 		ctx.Logger.Info().Str("name", ctx.Scaler.Name).Msg("removing finalizer")
 		if err := patchRemoveFinalizer(ctx); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -116,12 +112,12 @@ func (h *StatusHandler) SetNext(next service.Handler) {
 // holdFinalizer keeps the finalizer of a scaler being deleted while its restore fails, so the
 // restore is retried; the failures stay visible in its status.
 func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error {
-	deadline := ctx.Scaler.DeletionTimestamp.Add(utils.RestoreOnDeleteTimeout)
+	deadline := utils.RestoreOnDeleteDeadline(ctx.Scaler.DeletionTimestamp)
 	ctx.Logger.Warn().
 		Int("failed", len(ctx.FailedResults)).
 		Time("deadline", deadline).
 		Msg("restore on delete failed, keeping finalizer to retry")
-	if err := persistStatus(ctx, "restore on delete failed, retrying until "+deadline.UTC().Format(time.RFC3339)); err != nil {
+	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
@@ -147,7 +143,6 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 
 	// DeepCopy so the retry loop's fresh Get cannot alias the Successful/Failed slices.
 	desiredPeriod := ctx.Scaler.Status.CurrentPeriod.DeepCopy()
-	desiredComments := ctx.Scaler.Status.Comments
 
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &kubecloudscalerv1alpha3.K8s{}
@@ -156,7 +151,7 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 		}
 		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		latest.Status.CurrentPeriod = desiredPeriod.DeepCopy()
-		latest.Status.Comments = desiredComments
+		latest.Status.Comments = ptr.To(comments)
 		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
 	})
 }

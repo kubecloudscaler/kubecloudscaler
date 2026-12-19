@@ -18,7 +18,6 @@ package handlers
 
 import (
 	"fmt"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
@@ -58,12 +57,10 @@ func NewStatusHandler() service.Handler {
 func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	scaler := ctx.Scaler
 
-	if ctx.ShouldFinalize && utils.HoldFinalizerForRestore(
-		scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, scaler.DeletionTimestamp) {
-		return h.holdFinalizer(ctx)
-	}
-
 	if ctx.ShouldFinalize {
+		if utils.HoldFinalizerForRestore(scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, scaler.DeletionTimestamp) {
+			return h.holdFinalizer(ctx)
+		}
 		ctx.Logger.Info().Str("name", scaler.Name).Msg("removing finalizer")
 		if err := patchRemoveFinalizer(ctx); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -110,12 +107,12 @@ func (h *StatusHandler) SetNext(next service.Handler) {
 // holdFinalizer keeps the finalizer of a scaler being deleted while its restore fails, so the
 // restore is retried; the failures stay visible in its status.
 func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error {
-	deadline := ctx.Scaler.DeletionTimestamp.Add(utils.RestoreOnDeleteTimeout)
+	deadline := utils.RestoreOnDeleteDeadline(ctx.Scaler.DeletionTimestamp)
 	ctx.Logger.Warn().
 		Int("failed", len(ctx.FailedResults)).
 		Time("deadline", deadline).
 		Msg("restore on delete failed, keeping finalizer to retry")
-	if err := persistStatus(ctx, "restore on delete failed, retrying until "+deadline.UTC().Format(time.RFC3339)); err != nil {
+	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
@@ -138,20 +135,18 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	}
 	scaler.Status.CurrentPeriod.Successful = ctx.SuccessResults
 	scaler.Status.CurrentPeriod.Failed = ctx.FailedResults
-	scaler.Status.Comments = ptr.To(comments)
 
 	// Snapshot via DeepCopy before the retry loop: re-fetching overwrites fields like
 	// Spec/SpecSHA/Type/Name that PeriodHandler wrote, and a shallow *scaler.Status.CurrentPeriod
 	// would alias the `Spec *TimePeriod` pointer and the Successful/Failed slices.
 	desiredPeriod := scaler.Status.CurrentPeriod.DeepCopy()
-	desiredComments := scaler.Status.Comments
 
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, scaler); err != nil {
 			return err
 		}
 		scaler.Status.CurrentPeriod = desiredPeriod.DeepCopy()
-		scaler.Status.Comments = desiredComments
+		scaler.Status.Comments = ptr.To(comments)
 		return ctx.Client.Status().Update(ctx.Ctx, scaler)
 	})
 }
