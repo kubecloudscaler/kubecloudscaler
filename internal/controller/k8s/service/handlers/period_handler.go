@@ -57,8 +57,11 @@ func NewPeriodHandler() service.Handler {
 // Behavior:
 //   - Configures resource management settings
 //   - Validates time periods and determines current period
-//   - If run-once period (and not finalizing): Sets RequeueAfter, stops chain
-//   - If "noaction" period matches current status, the previous run had no failures, and not finalizing: Sets SkipRemaining, stops chain
+//   - If run-once period (and not finalizing): Sets RequeueAfter, stops chain. When status.observedGeneration
+//     or the Ready condition is stale, a status-only refresh is written first
+//   - If "noaction" period matches current status, the previous run had no failures, status.observedGeneration
+//     equals metadata.generation and Ready exists (and not finalizing): Sets SkipRemaining, stops chain.
+//     Otherwise the chain continues so status catches up
 //   - During deletion (ShouldFinalize), never skips: StatusHandler must run to restore, hold, or remove the finalizer
 func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	h.configureResourceSettings(ctx)
@@ -130,6 +133,7 @@ func (h *PeriodHandler) resolveActivePeriod(ctx *service.ReconciliationContext) 
 	if err != nil {
 		if errors.Is(err, utils.ErrRunOncePeriod) && !ctx.ShouldFinalize {
 			ctx.Logger.Info().Msg("run-once period detected, requeuing until period ends")
+			h.refreshRunOnceStatus(ctx, period)
 			if ctx.RequeueAfter == 0 {
 				d := time.Until(period.EndTime.Add(RequeueDelaySeconds * time.Second))
 				if d <= 0 {
@@ -145,11 +149,11 @@ func (h *PeriodHandler) resolveActivePeriod(ctx *service.ReconciliationContext) 
 		ctx.Logger.Error().Err(err).Msg("unable to validate period")
 		comments := ptr.To(err.Error())
 		ctx.Scaler.Status.Comments = comments
-		// Best-effort persist of Comments so the user sees why reconciliation failed. A
+		// Best-effort persist of Comments and Ready so the user sees why reconciliation failed. A
 		// CriticalError stops the chain before StatusHandler runs, so without this the
 		// in-memory mutation would never reach the cluster. Patch failure is only logged —
 		// the original validation error is still surfaced to the controller.
-		if patchErr := patchStatusComments(ctx, comments); patchErr != nil {
+		if patchErr := patchPeriodInvalidStatus(ctx, comments); patchErr != nil {
 			ctx.Logger.Warn().Err(patchErr).Msg("failed to persist status.comments")
 		}
 		return nil, service.NewCriticalError(err)
@@ -157,16 +161,53 @@ func (h *PeriodHandler) resolveActivePeriod(ctx *service.ReconciliationContext) 
 	return period, nil
 }
 
-// patchStatusComments persists status.comments, the Ready condition, and observedGeneration
-// via a status-subresource patch with optimistic locking + retry on conflict. This is the
-// period-invalid path (design 7.1): Ready=False/PeriodInvalid, observedGeneration from the
-// generation this reconcile observed (ctx.Scaler.Generation, the Fetch-time read — PeriodHandler
-// runs before any later Get, so this is also the generation at the time of this call).
-// NotFound from the inner Get is treated as a no-op (the scaler was deleted between
-// FetchHandler and here; there is nothing to patch).
-func patchStatusComments(ctx *service.ReconciliationContext, comments *string) error {
+// refreshRunOnceStatus writes a status-only refresh for a run-once period that was already
+// applied, when status.observedGeneration or the Ready condition is stale (the spec was
+// edited since, or the scaler predates Ready). The run-once early exit never reaches
+// StatusHandler, so without this the status would stay behind until the period ends. The
+// persisted success/failure results are kept: the period is not scaled again, only
+// observedGeneration, Ready and comments are refreshed. Failure to persist is only logged,
+// the run-once requeue still happens.
+func (h *PeriodHandler) refreshRunOnceStatus(ctx *service.ReconciliationContext, period *periodPkg.Period) {
+	if shared.StatusIsCurrent(&ctx.Scaler.Status, ctx.Scaler.Generation) {
+		return
+	}
+
+	generation := ctx.Scaler.Generation
+	err := patchScalerStatus(ctx, func(status *common.ScalerStatus) {
+		failed, success := 0, 0
+		if status.CurrentPeriod != nil {
+			failed = len(status.CurrentPeriod.Failed)
+			success = len(status.CurrentPeriod.Successful)
+		}
+		status.Comments = ptr.To("time period processed")
+		shared.ApplyScalerReady(status, generation, string(period.Type), failed, success)
+	})
+	if err != nil {
+		ctx.Logger.Warn().Err(err).Msg("failed to refresh status for run-once period")
+	}
+}
+
+// patchPeriodInvalidStatus persists status.comments, the Ready condition, and
+// observedGeneration for a period that could not be evaluated: Ready=False/PeriodInvalid,
+// with comments (the evaluation error text) as the condition message and
+// observedGeneration from the generation this reconcile observed (ctx.Scaler.Generation, the
+// Fetch-time read).
+func patchPeriodInvalidStatus(ctx *service.ReconciliationContext, comments *string) error {
 	generation := ctx.Scaler.Generation
 
+	return patchScalerStatus(ctx, func(status *common.ScalerStatus) {
+		status.Comments = comments
+		shared.ApplyScalerInvalid(status, generation, ptr.Deref(comments, ""))
+	})
+}
+
+// patchScalerStatus applies mutate to a freshly fetched scaler and persists the result via a
+// status-subresource patch with optimistic locking + retry on conflict. The patch is skipped
+// when mutate leaves the status semantically unchanged. NotFound from the inner Get is
+// treated as a no-op (the scaler was deleted between FetchHandler and here; there is nothing
+// to patch).
+func patchScalerStatus(ctx *service.ReconciliationContext, mutate func(status *common.ScalerStatus)) error {
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &kubecloudscalerv1alpha3.K8s{}
 		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
@@ -175,8 +216,7 @@ func patchStatusComments(ctx *service.ReconciliationContext, comments *string) e
 		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		original := latest.Status.DeepCopy()
 
-		latest.Status.Comments = comments
-		shared.ApplyScalerReady(&latest.Status, generation, "", 0, 0, true)
+		mutate(&latest.Status)
 
 		if shared.ScalerStatusEqual(*original, latest.Status) {
 			return nil
@@ -189,9 +229,13 @@ func patchStatusComments(ctx *service.ReconciliationContext, comments *string) e
 	return err
 }
 
-// shouldSkipNoaction returns true when we can safely skip the rest of the chain
-// because the period is still "noaction" (steady state) and the previous run restored
-// every resource. During deletion this must always return false so that the scaling handler
+// shouldSkipNoaction returns true when we can safely skip the rest of the chain because the
+// scaler is in a true "noaction" steady state: the previous and current period types are both
+// noaction, the previous run restored every resource, status.observedGeneration equals
+// metadata.generation, and a Ready condition already exists. Otherwise the chain continues:
+// a restore that left failures is retried, an idle scaler edited since its last write must
+// publish the new generation, and a scaler reporting Ready=False/PeriodInvalid must flip once
+// its spec is fixed. During deletion this must always return false so that the scaling handler
 // restores and StatusHandler can hold or remove the finalizer.
 // Comparison is on Type rather than Name so a user-defined period literally named
 // "noaction" is not mistaken for the system fallback.
@@ -199,7 +243,9 @@ func (h *PeriodHandler) shouldSkipNoaction(ctx *service.ReconciliationContext, p
 	if ctx.ShouldFinalize || prevFailed {
 		return false
 	}
-	return prevPeriodType == periodPkg.NoactionPeriodName && string(ctx.Period.Type) == periodPkg.NoactionPeriodName
+	return prevPeriodType == periodPkg.NoactionPeriodName &&
+		string(ctx.Period.Type) == periodPkg.NoactionPeriodName &&
+		shared.StatusIsCurrent(&ctx.Scaler.Status, ctx.Scaler.Generation)
 }
 
 // SetNext establishes the next handler in the chain.

@@ -44,13 +44,11 @@ func (s *stubProcessor) ProcessFlow(_ context.Context, _ *kubecloudscalerv1alpha
 // handler with the expected state.
 type recordingHandler struct {
 	called      bool
-	seenCond    *metav1.Condition
 	seenProcErr error
 }
 
 func (r *recordingHandler) Execute(ctx *service.FlowReconciliationContext) error {
 	r.called = true
-	r.seenCond = ctx.Condition
 	r.seenProcErr = ctx.ProcessingError
 	return nil
 }
@@ -73,19 +71,16 @@ var _ = Describe("ProcessingHandler", func() {
 	})
 
 	Context("When ProcessFlow succeeds", func() {
-		It("populates a success condition and leaves ProcessingError nil", func() {
+		It("leaves ProcessingError nil", func() {
 			h := handlers.NewProcessingHandler(&stubProcessor{})
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
 			Expect(reconCtx.ProcessingError).ToNot(HaveOccurred())
-			Expect(reconCtx.Condition).ToNot(BeNil())
-			Expect(reconCtx.Condition.Status).To(Equal(metav1.ConditionTrue))
-			Expect(reconCtx.Condition.Reason).To(Equal("ProcessingSucceeded"))
 		})
 	})
 
 	Context("When ProcessFlow returns a ValidationError", func() {
-		It("populates a failure condition with the validation Reason and stores ProcessingError", func() {
+		It("stores the ValidationError, with its Reason, in ProcessingError", func() {
 			h := handlers.NewProcessingHandler(&stubProcessor{
 				err: service.NewValidationError(service.ReasonUnknownPeriod,
 					fmt.Errorf("period foo referenced in flows but not defined")),
@@ -94,21 +89,19 @@ var _ = Describe("ProcessingHandler", func() {
 			Expect(h.Execute(reconCtx)).To(Succeed())
 			Expect(reconCtx.ProcessingError).To(HaveOccurred())
 			Expect(service.IsValidationError(reconCtx.ProcessingError)).To(BeTrue())
-			Expect(reconCtx.Condition).ToNot(BeNil())
-			Expect(reconCtx.Condition.Status).To(Equal(metav1.ConditionFalse))
-			Expect(reconCtx.Condition.Reason).To(Equal(string(service.ReasonUnknownPeriod)))
+			validationErr, ok := service.AsValidationError(reconCtx.ProcessingError)
+			Expect(ok).To(BeTrue())
+			Expect(validationErr.Reason).To(Equal(service.ReasonUnknownPeriod))
 		})
 	})
 
 	Context("When ProcessFlow returns a transient error", func() {
-		It("populates a generic failure condition and stores ProcessingError", func() {
+		It("stores a non-validation ProcessingError", func() {
 			h := handlers.NewProcessingHandler(&stubProcessor{err: fmt.Errorf("API down")})
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
 			Expect(reconCtx.ProcessingError).To(HaveOccurred())
 			Expect(service.IsValidationError(reconCtx.ProcessingError)).To(BeFalse())
-			Expect(reconCtx.Condition.Status).To(Equal(metav1.ConditionFalse))
-			Expect(reconCtx.Condition.Reason).To(Equal(string(service.ReasonProcessingFailed)))
 		})
 	})
 
@@ -123,8 +116,6 @@ var _ = Describe("ProcessingHandler", func() {
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
 			Expect(next.called).To(BeTrue())
-			Expect(next.seenCond).ToNot(BeNil())
-			Expect(next.seenCond.Status).To(Equal(metav1.ConditionFalse))
 			Expect(next.seenProcErr).To(HaveOccurred())
 		})
 
@@ -135,8 +126,6 @@ var _ = Describe("ProcessingHandler", func() {
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
 			Expect(next.called).To(BeTrue())
-			Expect(next.seenCond).ToNot(BeNil())
-			Expect(next.seenCond.Status).To(Equal(metav1.ConditionTrue))
 			Expect(next.seenProcErr).ToNot(HaveOccurred())
 		})
 	})

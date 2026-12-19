@@ -17,7 +17,10 @@ limitations under the License.
 package handlers
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -75,15 +78,26 @@ func (h *StatusHandler) Execute(ctx *service.FlowReconciliationContext) error {
 
 	condition := service.RollupFlowReady(resources, processingFailed)
 	// RollupFlowReady's message is a fixed, generic string for InvalidFlow so the function
-	// stays a pure (children, bool) -> Condition mapping. Prefer the actual processing
-	// error here, matching design 7.2 ("message names the failing step when there is one").
-	if processingFailed && ctx.ProcessingError != nil {
+	// stays a pure (children, bool) -> Condition mapping. The message must name the failing
+	// step when there is one: the processing error when processing failed, otherwise the
+	// period evaluation error.
+	switch {
+	case ctx.ProcessingError != nil:
 		condition.Message = ctx.ProcessingError.Error()
+	case periodErr != nil:
+		condition.Message = fmt.Sprintf("evaluate flow period: %v", periodErr)
 	}
 
 	if err := h.statusUpdater.UpdateFlowStatus(
 		ctx.Ctx, ctx.Flow, generation, condition, currentPeriod, resources,
 	); err != nil {
+		if errors.Is(err, shared.ErrStaleGeneration) {
+			// The Flow's spec changed during this reconcile. The generation change already
+			// re-enqueues it, so requeue shortly instead of reporting a failure.
+			ctx.Logger.Debug().Err(err).Msg("flow spec changed during reconcile, status write skipped")
+			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
+			return nil
+		}
 		return shared.NewRecoverableError(fmt.Errorf("update flow status: %w", err))
 	}
 
@@ -113,7 +127,9 @@ type childStatusGetter interface {
 
 // collectChildResourceStatuses lists the K8s and Gcp objects owned by ctx.Flow (selected by
 // the "flow" label ResourceCreatorService stamps on every child it creates) and builds one
-// FlowResourceStatus per child.
+// FlowResourceStatus per child. The result is sorted by Kind, then Name: the manager's cached
+// client lists in map-iteration order, and an unstable order would defeat the equal-status
+// skip and make the "failing: ..." message flap between reconciles.
 func collectChildResourceStatuses(ctx *service.FlowReconciliationContext) ([]kubecloudscalerv1alpha3.FlowResourceStatus, error) {
 	selector := client.MatchingLabels{flowChildLabel: ctx.Flow.Name}
 
@@ -135,12 +151,15 @@ func collectChildResourceStatuses(ctx *service.FlowReconciliationContext) ([]kub
 		resources = append(resources, childResourceStatus(&gcpList.Items[i], "Gcp"))
 	}
 
+	slices.SortStableFunc(resources, func(a, b kubecloudscalerv1alpha3.FlowResourceStatus) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name))
+	})
+
 	return resources, nil
 }
 
 // childResourceStatus builds one FlowResourceStatus row from a child's labels and status.
-// Ready is left at its zero value ("") when the child has no Ready condition yet, per
-// design 7.2.
+// Ready is left at its zero value ("") when the child has no Ready condition yet.
 func childResourceStatus(obj childStatusGetter, kind string) kubecloudscalerv1alpha3.FlowResourceStatus {
 	status := obj.GetStatus()
 
@@ -177,7 +196,7 @@ func flowPeriod(ctx *service.FlowReconciliationContext) (*kubecloudscalerv1alpha
 	var scratch common.ScalerStatus
 	onPeriod, err := utils.SetActivePeriod(ctx.Logger, periods, &scratch, false)
 	if err != nil {
-		return nil, fmt.Errorf("resolve active period: %w", err)
+		return nil, err
 	}
 
 	return &kubecloudscalerv1alpha3.FlowPeriodStatus{

@@ -19,14 +19,17 @@ package handlers_test
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
@@ -35,6 +38,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service/testutil"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 var _ = Describe("StatusHandler", func() {
@@ -80,12 +84,6 @@ var _ = Describe("StatusHandler", func() {
 		It("persists Ready=False/InvalidFlow with the processing error as the message", func() {
 			reconCtx.ProcessingError = service.NewValidationError(service.ReasonUnknownPeriod,
 				fmt.Errorf("period foo referenced in flows but not defined"))
-			reconCtx.Condition = &metav1.Condition{
-				Type:    "Processed",
-				Status:  metav1.ConditionFalse,
-				Reason:  string(service.ReasonUnknownPeriod),
-				Message: "period foo referenced in flows but not defined",
-			}
 			h := handlers.NewStatusHandler(updater)
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
@@ -186,6 +184,123 @@ var _ = Describe("StatusHandler", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(shared.IsRecoverableError(err)).To(BeTrue())
 			Expect(updater.CallCount).To(Equal(0))
+		})
+	})
+
+	Context("When the client lists children in an unstable order", func() {
+		It("sorts status.resources so a second reconcile does not patch again", func() {
+			failingChild := func(resource string) *kubecloudscalerv1alpha3.K8s {
+				return &kubecloudscalerv1alpha3.K8s{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:   "flow-test-flow-" + resource,
+						Labels: map[string]string{"flow": "test-flow", "resource": resource},
+					},
+					Status: common.ScalerStatus{
+						Conditions: []metav1.Condition{
+							{Type: shared.ConditionTypeReady, Status: metav1.ConditionFalse, Reason: shared.ReasonScalingFailed},
+						},
+					},
+				}
+			}
+			flow := &kubecloudscalerv1alpha3.Flow{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-flow", Generation: 3},
+			}
+
+			// Every List flips the order, like the informer cache's map iteration would.
+			var listCalls, patchCalls int
+			reconCtx.Flow = flow.DeepCopy()
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(flow, failingChild("apps"), failingChild("db"), failingChild("web")).
+				WithStatusSubresource(flow).
+				WithInterceptorFuncs(interceptor.Funcs{
+					List: func(
+						ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption,
+					) error {
+						if err := c.List(ctx, list, opts...); err != nil {
+							return err
+						}
+						listCalls++
+						if k8sList, ok := list.(*kubecloudscalerv1alpha3.K8sList); ok && listCalls%4 < 2 {
+							slices.Reverse(k8sList.Items)
+						}
+						return nil
+					},
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patchCalls++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build()
+			logger := zerolog.Nop()
+			h := handlers.NewStatusHandler(service.NewStatusUpdaterService(reconCtx.Client, &logger))
+
+			Expect(h.Execute(reconCtx)).To(Succeed())
+			Expect(patchCalls).To(Equal(1))
+
+			persisted := &kubecloudscalerv1alpha3.Flow{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, client.ObjectKeyFromObject(flow), persisted)).To(Succeed())
+			Expect(persisted.Status.Resources).To(HaveLen(3))
+			Expect([]string{
+				persisted.Status.Resources[0].Name, persisted.Status.Resources[1].Name, persisted.Status.Resources[2].Name,
+			}).To(Equal([]string{"apps", "db", "web"}))
+			ready := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(ready).ToNot(BeNil())
+			Expect(ready.Message).To(Equal("failing: apps, db, web"))
+
+			// The second reconcile lists the children in the opposite order.
+			reconCtx.RequeueAfter = 0
+			Expect(h.Execute(reconCtx)).To(Succeed())
+			Expect(patchCalls).To(Equal(1), "an unchanged Flow must not be patched again")
+		})
+	})
+
+	Context("When the Flow period cannot be evaluated", func() {
+		It("reports Ready=False/InvalidFlow with the evaluation cause in the message", func() {
+			// pkg/period rejects a recurring window that crosses midnight.
+			reconCtx.Flow.Spec.Periods = []common.ScalerPeriod{
+				{
+					Type: common.PeriodTypeDown,
+					Name: "overnight",
+					Time: common.TimePeriod{
+						Recurring: &common.RecurringPeriod{
+							Days:      []common.DayOfWeek{common.DayAll},
+							StartTime: "19:00",
+							EndTime:   "07:00",
+						},
+					},
+				},
+			}
+			h := handlers.NewStatusHandler(updater)
+
+			Expect(h.Execute(reconCtx)).To(Succeed())
+			Expect(updater.LastCondition.Status).To(Equal(metav1.ConditionFalse))
+			Expect(updater.LastCondition.Reason).To(Equal(shared.ReasonInvalidFlow))
+			Expect(updater.LastCondition.Message).To(ContainSubstring("evaluate flow period"))
+			Expect(updater.LastCondition.Message).To(ContainSubstring(periodPkg.ErrStartAfterEnd.Error()))
+			Expect(updater.LastCurrentPeriod).To(BeNil())
+		})
+	})
+
+	Context("When the Flow moved to a newer generation during the reconcile", func() {
+		It("requeues shortly instead of returning an error", func() {
+			updater.UpdateFlowStatusFunc = func(
+				_ context.Context,
+				_ *kubecloudscalerv1alpha3.Flow,
+				_ int64,
+				_ metav1.Condition,
+				_ *kubecloudscalerv1alpha3.FlowPeriodStatus,
+				_ []kubecloudscalerv1alpha3.FlowResourceStatus,
+			) error {
+				return fmt.Errorf("update: %w", shared.NewStaleGenerationError(3, 4))
+			}
+			h := handlers.NewStatusHandler(updater)
+
+			Expect(h.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.StaleGenerationRequeueAfter))
 		})
 	})
 

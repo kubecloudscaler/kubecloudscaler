@@ -16,8 +16,7 @@ FetchHandler -> FinalizerHandler -> ProcessingHandler -> StatusHandler
   optimistic-locked Patch. NotFound is treated as a no-op (the Flow was deleted between
   Fetch and Patch); on success `ctx.Flow` is refreshed so later handlers see the current
   ResourceVersion.
-- **ProcessingHandler** - Delegates to the `FlowProcessor` service. Always populates
-  `ctx.Condition` for its own observability/tests (success or failure); populates
+- **ProcessingHandler** - Delegates to the `FlowProcessor` service. Populates
   `ctx.ProcessingError` only on failure. Never short-circuits so StatusHandler can still
   run. The controller then classifies `ctx.ProcessingError` as CriticalError
   (ValidationError) or RecoverableError independently of the chain's returned error —
@@ -28,8 +27,11 @@ FetchHandler -> FinalizerHandler -> ProcessingHandler -> StatusHandler
   `Ready` condition. Evaluates `status.currentPeriod` as the parent window
   (`spec.periods`, without any per-resource delay). Rolls `ctx.ProcessingError` and the
   children into the `Ready` condition via `service.RollupFlowReady` (reasons: `Reconciled`,
-  `ChildrenNotReady`, `ChildScalingFailed`, `InvalidFlow` — not `ctx.Condition`, which it no
-  longer reads) and persists the result through `StatusUpdater`. Arms the success requeue
+  `ChildrenNotReady`, `ChildScalingFailed`, `InvalidFlow`) and persists the result through
+  `StatusUpdater`. `InvalidFlow` covers any processing failure, including a period that
+  cannot be evaluated; its message names the cause. `status.resources` is sorted by Kind
+  then Name so equal statuses compare equal. A stale-generation write is skipped and
+  requeued. Arms the success requeue
   (`ReconcileSuccessDuration`) only when processing actually succeeded; transient
   processing failures fall through to the controller's `ReconcileErrorDuration` default.
 

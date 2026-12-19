@@ -513,7 +513,7 @@ func TestProcessResources_SuccessEntryContainsKindAndName(t *testing.T) {
 
 // TestSuccessRowsCarryNamespace processes two deployments both named "api", one in "staging"
 // and one in "prod". Both must be reported with their own namespace, not confused with each
-// other despite sharing a name (design 7.1: namespace is copied from the scaled object for
+// other despite sharing a name (the namespace is copied from the scaled object for
 // namespaced kinds).
 func TestSuccessRowsCarryNamespace(t *testing.T) {
 	t.Parallel()

@@ -469,5 +469,45 @@ var _ = Describe("StatusHandler", func() {
 			Expect(handler.Execute(reconCtx)).To(Succeed())
 			Expect(patchCalls).To(Equal(1), "the second run computes the same status and must not patch again")
 		})
+
+		It("requeues without writing or retrying when the stored generation is newer", func() {
+			stored := scaler.DeepCopy()
+			stored.Generation = 4
+			scaler.Generation = 3
+
+			var gets, patches int
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(stored).
+				WithStatusSubresource(stored).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(
+						ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption,
+					) error {
+						gets++
+						return c.Get(ctx, key, obj, opts...)
+					},
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build()
+			reconCtx.Period = &periodPkg.Period{Type: common.PeriodTypeDown, Name: "nightly-down"}
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+
+			Expect(gets).To(Equal(1), "a stale generation must not burn the conflict retries")
+			Expect(patches).To(BeZero())
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.StaleGenerationRequeueAfter))
+
+			persisted := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.ObservedGeneration).To(BeZero())
+			Expect(persisted.Status.Conditions).To(BeEmpty())
+		})
 	})
 })

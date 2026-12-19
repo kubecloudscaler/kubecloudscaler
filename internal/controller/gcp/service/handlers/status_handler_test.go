@@ -537,5 +537,52 @@ var _ = Describe("StatusHandler", func() {
 			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
 			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
 		})
+
+		It("requeues without writing or retrying when the stored generation is newer", func() {
+			stored := scaler.DeepCopy()
+			stored.Generation = 4
+			scaler.Generation = 3
+
+			var gets, updates int
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(stored).
+				WithStatusSubresource(stored).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(
+						ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption,
+					) error {
+						gets++
+						return c.Get(ctx, key, obj, opts...)
+					},
+					SubResourceUpdate: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					) error {
+						updates++
+						return c.Status().Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+
+			reconCtx = &service.ReconciliationContext{
+				Ctx:     context.Background(),
+				Request: ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:  k8sClient,
+				Logger:  &logger,
+				Scaler:  scaler,
+				Period:  &periodPkg.Period{Type: common.PeriodTypeDown, Name: "nightly-down"},
+			}
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+
+			Expect(gets).To(Equal(1), "a stale generation must not burn the conflict retries")
+			Expect(updates).To(BeZero())
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.StaleGenerationRequeueAfter))
+
+			persisted := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(k8sClient.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.ObservedGeneration).To(BeZero())
+			Expect(persisted.Status.Conditions).To(BeEmpty())
+		})
 	})
 })

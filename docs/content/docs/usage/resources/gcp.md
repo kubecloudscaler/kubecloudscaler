@@ -346,7 +346,8 @@ with one of four reasons:
 - `Ready=True`, reason `NoAction`: no period is currently active, with no failures.
 - `Ready=False`, reason `ScalingFailed`: at least one object failed to scale.
 - `Ready=False`, reason `PeriodInvalid`: the period spec could not be evaluated; this wins
-  over the failure count.
+  over the failure count. The message is the evaluation error. The reason clears on the next
+  reconcile once the spec is fixed, even while no period is active.
 
 Check `status.conditions[?(@.type=="Ready")]` rather than `status.comments`, which is a
 legacy, best-effort summary kept for backward compatibility:

@@ -77,8 +77,9 @@ type ResourceMapper interface {
 // Parameters, built by the status handler from ctx.ProcessingError and the owned K8s/Gcp
 // children:
 //   - generation is metadata.generation observed at the start of this reconcile — the
-//     Fetch-time read, not a later Get inside UpdateFlowStatus's retry (same rule as
-//     Task 3's K8s/Gcp status handlers).
+//     Fetch-time read, not a later Get inside UpdateFlowStatus's retry (same rule as the
+//     K8s/Gcp status handlers). A stored Flow at a newer generation makes UpdateFlowStatus
+//     return shared.ErrStaleGeneration without writing.
 //   - condition is the Ready condition computed by RollupFlowReady. Its ObservedGeneration
 //     is set by UpdateFlowStatus from generation above.
 //   - currentPeriod is the parent window, evaluated without per-resource delays. nil when

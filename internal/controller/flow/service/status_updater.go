@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -26,7 +27,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -34,17 +34,11 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 )
 
-// legacyProcessedConditionType is the condition type Flow.status published before this
-// change (design 7.2: "Replace the published condition type Processed with Ready ...
-// Do not emit both."). UpdateFlowStatus actively removes it so a Flow reconciled before the
-// upgrade self-heals to a conditions list containing only Ready, instead of carrying both
-// forever.
+// legacyProcessedConditionType is the condition type Flow.status published before Ready
+// replaced it. Ready is the only condition type a Flow carries, so UpdateFlowStatus actively
+// removes Processed: a Flow reconciled before the upgrade self-heals to a conditions list
+// containing only Ready, instead of carrying both forever.
 const legacyProcessedConditionType = "Processed"
-
-// flowGroupResource identifies Flow objects for synthesizing a conflict error when a
-// fresher generation is observed mid-retry (see UpdateFlowStatus), matching the pattern
-// used by the K8s and Gcp status handlers.
-var flowGroupResource = schema.GroupResource{Group: "kubecloudscaler.cloud", Resource: "flows"}
 
 // StatusUpdaterService handles updating flow status
 type StatusUpdaterService struct {
@@ -63,9 +57,11 @@ func NewStatusUpdaterService(client client.Client, logger *zerolog.Logger) *Stat
 // UpdateFlowStatus persists the status built by the status handler: observedGeneration, the
 // Ready condition, currentPeriod, and resources. generation is the generation observed at
 // the start of this reconcile (never a later Get inside the retry below — same rule as the
-// K8s/Gcp status handlers, design 7.3).
+// K8s/Gcp status handlers). When the stored Flow is already at a newer generation the write is
+// abandoned and shared.ErrStaleGeneration is returned; the generation change re-enqueues the
+// Flow, so callers requeue instead of reporting a failure.
 //
-// Write hygiene (design 7.3, shared by the K8s, Gcp, and Flow status handlers):
+// Write hygiene (shared by the K8s, Gcp, and Flow status handlers):
 //   - condition is set through meta.SetStatusCondition, so lastTransitionTime only moves
 //     when the condition status changes. UpdateFlowStatus never assigns it itself.
 //   - the legacy "Processed" condition type is removed so Ready is the only type a Flow
@@ -84,6 +80,7 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 ) error {
 	flowKey := client.ObjectKeyFromObject(flow)
 	condition.ObservedGeneration = generation
+	patched := false
 
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &kubecloudscalerv1alpha3.Flow{}
@@ -93,8 +90,8 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 
 		if latest.Generation > generation {
 			// The spec changed after this reconcile started. Publishing a status built
-			// from the generation we observed would be stale; requeue instead (design 7.3).
-			return apiErrConflict(latest.Name, generation, latest.Generation)
+			// from the generation we observed would be stale; give up instead of retrying.
+			return shared.NewStaleGenerationError(generation, latest.Generation)
 		}
 
 		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
@@ -110,9 +107,17 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 			return nil
 		}
 
-		return s.client.Status().Patch(ctx, latest, patch)
+		if err := s.client.Status().Patch(ctx, latest, patch); err != nil {
+			return err
+		}
+		patched = true
+		return nil
 	})
 	if err != nil {
+		if errors.Is(err, shared.ErrStaleGeneration) {
+			s.logger.Debug().Err(err).Str("name", flow.Name).Msg("flow spec changed during reconcile, skipping status write")
+			return err
+		}
 		if apierrors.IsNotFound(err) {
 			// Flow was deleted mid-reconcile — nothing to update.
 			s.logger.Debug().Msg("flow vanished before status could be updated, skipping")
@@ -122,12 +127,14 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 		return err
 	}
 
-	s.logger.Info().
-		Str("name", flow.Name).
-		Str("condition", condition.Type).
-		Str("status", string(condition.Status)).
-		Str("reason", condition.Reason).
-		Msg("flow status updated")
+	if patched {
+		s.logger.Info().
+			Str("name", flow.Name).
+			Str("condition", condition.Type).
+			Str("status", string(condition.Status)).
+			Str("reason", condition.Reason).
+			Msg("flow status updated")
+	}
 
 	return nil
 }
@@ -138,17 +145,9 @@ func flowStatusEqual(a, b kubecloudscalerv1alpha3.FlowStatus) bool {
 	return apiequality.Semantic.DeepEqual(a, b)
 }
 
-// apiErrConflict synthesizes a 409 so retry.RetryOnConflict requeues instead of publishing a
-// status built from a generation that is no longer current.
-func apiErrConflict(name string, observed, current int64) error {
-	return apierrors.NewConflict(flowGroupResource, name, fmt.Errorf(
-		"observed generation %d is stale: object is now at generation %d", observed, current,
-	))
-}
-
 // RollupFlowReady computes the Flow Ready condition from its owned children and whether
 // Flow-level processing (validation, resource mapping, child creation) failed this
-// reconcile. Reasons are exactly the four names in design section 7.2:
+// reconcile. Reasons are exactly these four:
 //
 //   - Reconciled: processing succeeded and every child is Ready=True, or there are no
 //     children.
@@ -156,9 +155,11 @@ func apiErrConflict(name string, observed, current int64) error {
 //   - ChildScalingFailed: any child is Ready=False. Checked before ChildrenNotReady so a
 //     definite failure is never masked by an unrelated child that simply hasn't reported
 //     yet.
-//   - InvalidFlow: the Flow spec failed processing this reconcile. Wins over every child
-//     state: a Flow whose own spec could not be processed is reported invalid regardless of
-//     what its (possibly stale) children say.
+//   - InvalidFlow: processing the Flow failed this reconcile (spec validation, period
+//     evaluation, or any other processing failure, including transient API errors while
+//     creating children). Wins over every child state: a Flow that could not be processed is
+//     reported InvalidFlow regardless of what its (possibly stale) children say. The message
+//     here is generic; callers overwrite it with the actual cause.
 //
 // ObservedGeneration is left zero; the caller (UpdateFlowStatus) sets it from the
 // generation observed at the start of the reconcile. RollupFlowReady never assigns

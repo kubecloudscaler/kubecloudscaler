@@ -17,12 +17,12 @@ limitations under the License.
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,10 +34,6 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 )
-
-// k8sGroupResource identifies K8s objects for synthesizing a conflict error when a fresher
-// generation is observed mid-retry (see Execute).
-var k8sGroupResource = schema.GroupResource{Group: "kubecloudscaler.cloud", Resource: "k8s"}
 
 // StatusHandler is a handler that updates the scaler status with operation results.
 // This is typically the last handler in the chain.
@@ -64,6 +60,11 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	}
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
+		if errors.Is(err, shared.ErrStaleGeneration) {
+			ctx.Logger.Debug().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
+			return nil
+		}
 		if apierrors.IsNotFound(err) {
 			// Scaler was deleted mid-reconcile — nothing to update.
 			ctx.Logger.Debug().Msg("scaler vanished before status could be updated, skipping")
@@ -140,6 +141,11 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Time("deadline", deadline).
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
+		if errors.Is(err, shared.ErrStaleGeneration) {
+			ctx.Logger.Debug().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
+			return nil
+		}
 		if apierrors.IsNotFound(err) {
 			ctx.Logger.Debug().Msg("scaler gone while holding finalizer, nothing to retry")
 			return nil
@@ -191,10 +197,9 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 
 		if latest.Generation > generation {
 			// The spec changed after this reconcile started. Publishing a status built from
-			// the generation we observed would be stale; requeue instead (design 7.3).
-			return apierrors.NewConflict(k8sGroupResource, latest.Name, fmt.Errorf(
-				"observed generation %d is stale: object is now at generation %d", generation, latest.Generation,
-			))
+			// the generation we observed would be stale; the generation change already
+			// re-enqueues the object, so give up instead of retrying.
+			return shared.NewStaleGenerationError(generation, latest.Generation)
 		}
 
 		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
@@ -204,7 +209,7 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 		shared.PreservePeriodTransition(latest.Status.CurrentPeriod, nextPeriod, now)
 		latest.Status.CurrentPeriod = nextPeriod
 		latest.Status.Comments = ptr.To(comments)
-		shared.ApplyScalerReady(&latest.Status, generation, periodType, failedCount, successCount, false)
+		shared.ApplyScalerReady(&latest.Status, generation, periodType, failedCount, successCount)
 
 		if shared.ScalerStatusEqual(*original, latest.Status) {
 			return nil

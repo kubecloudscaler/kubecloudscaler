@@ -87,6 +87,24 @@ var _ = Describe("childEnqueuePredicate", func() {
 		Expect(pred.Update(event.UpdateEvent{ObjectOld: oldChild, ObjectNew: newChild})).To(BeFalse())
 	})
 
+	It("enqueues when only the successful count changes", func() {
+		oldChild := newWatchedChild()
+		newChild := newWatchedChild()
+		newChild.Status.CurrentPeriod.Successful = []common.ScalerStatusSuccess{
+			{Kind: "deployment", Name: "api"},
+		}
+
+		Expect(pred.Update(event.UpdateEvent{ObjectOld: oldChild, ObjectNew: newChild})).To(BeTrue())
+	})
+
+	It("enqueues when the child's metadata.generation changes", func() {
+		oldChild := newWatchedChild()
+		newChild := newWatchedChild()
+		newChild.Generation = oldChild.Generation + 1
+
+		Expect(pred.Update(event.UpdateEvent{ObjectOld: oldChild, ObjectNew: newChild})).To(BeTrue())
+	})
+
 	It("treats a Ready reason change as an enqueue-worthy update", func() {
 		oldChild := newWatchedChild()
 		newChild := newWatchedChild()

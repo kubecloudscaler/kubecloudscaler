@@ -209,13 +209,15 @@ func (r *FlowReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // childWatchSignature is the subset of a K8s/Gcp child's status that determines whether a
 // Flow's rollup (status.resources, Ready) needs to be recomputed: two children with equal
 // signatures produce identical FlowResourceStatus / RollupFlowReady output, so comparing
-// this struct is sufficient to decide whether a status update is worth an enqueue.
+// this struct is sufficient to decide whether a status update is worth an enqueue. Every
+// status field a FlowResourceStatus row publishes is in it.
 type childWatchSignature struct {
-	periodType  string
-	periodName  string
-	failedCount int
-	readyStatus metav1.ConditionStatus
-	readyReason string
+	periodType   string
+	periodName   string
+	successCount int
+	failedCount  int
+	readyStatus  metav1.ConditionStatus
+	readyReason  string
 }
 
 // childStatusGetter is implemented by *kubecloudscalerv1alpha3.K8s and *.Gcp.
@@ -238,6 +240,7 @@ func childWatchSignatureOf(obj client.Object) (childWatchSignature, bool) {
 	if status.CurrentPeriod != nil {
 		sig.periodType = status.CurrentPeriod.Type
 		sig.periodName = status.CurrentPeriod.Name
+		sig.successCount = len(status.CurrentPeriod.Successful)
 		sig.failedCount = len(status.CurrentPeriod.Failed)
 	}
 	if ready := meta.FindStatusCondition(status.Conditions, shared.ConditionTypeReady); ready != nil {
@@ -249,14 +252,18 @@ func childWatchSignatureOf(obj client.Object) (childWatchSignature, bool) {
 
 // childEnqueuePredicate enqueues the owning Flow when a K8s or Gcp child's
 // status.currentPeriod.type, status.currentPeriod.name, the length of
-// status.currentPeriod.failed, or the Ready condition's status/reason changes. A
-// metadata-only child update (e.g. an annotation change) does not. Create and delete
-// events always enqueue — predicate.Funcs defaults Create/Delete to true when
-// CreateFunc/DeleteFunc are left unset, which is exactly what design 7.2 asks for ("Create
-// and delete of a child still enqueue the Flow").
+// status.currentPeriod.successful or .failed, or the Ready condition's status/reason
+// changes, or when the child's metadata.generation changes (a manual edit of the child's spec
+// drifting from what the Flow generated, which the Flow must revert). A metadata-only child
+// update (e.g. an annotation change) does not. Create and delete events always enqueue —
+// predicate.Funcs defaults Create/Delete to true when CreateFunc/DeleteFunc are left unset,
+// so the creation or removal of a child still enqueues the Flow.
 func childEnqueuePredicate() predicate.Predicate {
 	return predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
+				return true
+			}
 			oldSig, oldOK := childWatchSignatureOf(e.ObjectOld)
 			newSig, newOK := childWatchSignatureOf(e.ObjectNew)
 			if !oldOK || !newOK {

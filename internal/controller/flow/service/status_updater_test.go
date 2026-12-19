@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -111,13 +112,23 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 			Build()
 		svc := NewStatusUpdaterService(k8sClient, &logger)
 
-		// Seeded with the legacy "Processed" condition type this Flow would have carried
-		// before the Ready migration (design 7.2), so the test exercises the cleanup, not
-		// just the absence of ever having written one.
+		// Seeded with a Ready=True condition whose lastTransitionTime is an hour old, so an
+		// implementation that stamps time.Now() on every write moves it by far more than the
+		// second-level precision the fake client round-trips. Also seeded with the legacy
+		// "Processed" condition type this Flow would have carried before Ready replaced it,
+		// so the test exercises the cleanup, not just the absence of ever having written one.
+		seededTransition := metav1.NewTime(time.Now().Add(-time.Hour)).Rfc3339Copy()
 		flow := &kubecloudscalerv1alpha3.Flow{
 			ObjectMeta: metav1.ObjectMeta{Name: "stable-flow"},
 			Status: kubecloudscalerv1alpha3.FlowStatus{
 				Conditions: []metav1.Condition{
+					{
+						Type:               shared.ConditionTypeReady,
+						Status:             metav1.ConditionTrue,
+						Reason:             shared.ReasonReconciled,
+						Message:            "0 children ready",
+						LastTransitionTime: seededTransition,
+					},
 					{
 						Type:               legacyProcessedConditionType,
 						Status:             metav1.ConditionTrue,
@@ -137,7 +148,7 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 			Message: "0 children ready",
 		}
 
-		// First write.
+		// First write: Ready stays True, so lastTransitionTime keeps the seeded value.
 		Expect(svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)).To(Succeed())
 
 		persisted := &kubecloudscalerv1alpha3.Flow{}
@@ -146,6 +157,7 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 		ready := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
 		Expect(ready).ToNot(BeNil())
 		Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+		Expect(ready.LastTransitionTime).To(Equal(seededTransition))
 		firstTransition := ready.LastTransitionTime
 
 		Expect(meta.FindStatusCondition(persisted.Status.Conditions, legacyProcessedConditionType)).To(BeNil())
@@ -160,5 +172,39 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 		Expect(readyAgain.LastTransitionTime).To(Equal(firstTransition))
 
 		Expect(meta.FindStatusCondition(persisted.Status.Conditions, legacyProcessedConditionType)).To(BeNil())
+	})
+})
+
+var _ = Describe("StatusUpdaterService stale generation", func() {
+	It("returns ErrStaleGeneration without writing when the stored Flow is newer", func() {
+		scheme := runtime.NewScheme()
+		Expect(kubecloudscalerv1alpha3.AddToScheme(scheme)).To(Succeed())
+
+		logger := zerolog.Nop()
+		k8sClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&kubecloudscalerv1alpha3.Flow{}).
+			Build()
+		svc := NewStatusUpdaterService(k8sClient, &logger)
+
+		flow := &kubecloudscalerv1alpha3.Flow{
+			ObjectMeta: metav1.ObjectMeta{Name: "moving-flow", Generation: 4},
+		}
+		Expect(k8sClient.Create(context.Background(), flow)).To(Succeed())
+
+		condition := metav1.Condition{
+			Type:   shared.ConditionTypeReady,
+			Status: metav1.ConditionTrue,
+			Reason: shared.ReasonReconciled,
+		}
+
+		err := svc.UpdateFlowStatus(context.Background(), flow, flow.Generation-1, condition, nil, nil)
+
+		Expect(err).To(MatchError(shared.ErrStaleGeneration))
+
+		persisted := &kubecloudscalerv1alpha3.Flow{}
+		Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(flow), persisted)).To(Succeed())
+		Expect(persisted.Status.Conditions).To(BeEmpty())
+		Expect(persisted.Status.ObservedGeneration).To(BeZero())
 	})
 })

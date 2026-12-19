@@ -37,6 +37,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/handlers"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/testutil"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 var _ = Describe("PeriodHandler", func() {
@@ -116,10 +117,13 @@ var _ = Describe("PeriodHandler", func() {
 
 	Context("When noaction period is detected", func() {
 		BeforeEach(func() {
+			// A true steady state: already noaction, observedGeneration equals generation, and
+			// a Ready condition exists.
 			scaler.Status.CurrentPeriod = &common.ScalerStatusPeriod{
 				Name: "noaction",
 				Type: "noaction",
 			}
+			shared.ApplyScalerReady(&scaler.Status, scaler.Generation, "noaction", 0, 0)
 			scaler.Spec.Periods = []common.ScalerPeriod{
 				{
 					Name: "noaction",
@@ -264,6 +268,168 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(cond).ToNot(BeNil())
 			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
 			Expect(cond.Reason).To(Equal(shared.ReasonPeriodInvalid))
+			// The message is the evaluation error text, not an empty success/failure count.
+			Expect(cond.Message).To(Equal(*persisted.Status.Comments))
+			Expect(cond.Message).To(ContainSubstring("unable to load period"))
+			Expect(cond.Message).ToNot(ContainSubstring("0 succeeded"))
+		})
+	})
+
+	Context("When the scaler is idle but its status is stale", func() {
+		// idleScaler is a scaler whose active period is the "noaction" fallback and whose
+		// previous period type was already noaction, so only the generation / Ready guard
+		// decides whether the chain still runs.
+		idleScaler := func(generation int64) *kubecloudscalerv1alpha3.K8s {
+			idle := scaler.DeepCopy()
+			idle.Generation = generation
+			idle.Spec.Periods = nil
+			idle.Status.CurrentPeriod = &common.ScalerStatusPeriod{Name: "noaction", Type: "noaction"}
+			return idle
+		}
+
+		runChain := func(idle *kubecloudscalerv1alpha3.K8s) (*kubecloudscalerv1alpha3.K8s, error) {
+			reconCtx.Client = fakeclient.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(idle).
+				WithStatusSubresource(idle).
+				Build()
+			reconCtx.Scaler = idle.DeepCopy()
+
+			handler.SetNext(handlers.NewStatusHandler())
+			err := handler.Execute(reconCtx)
+
+			persisted := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			return persisted, err
+		}
+
+		It("TestIdleScalerObservedGenerationCatchesUp", func() {
+			idle := idleScaler(4)
+			shared.ApplyScalerReady(&idle.Status, 3, "noaction", 0, 0)
+
+			persisted, err := runChain(idle)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(persisted.Status.ObservedGeneration).To(Equal(int64(4)))
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+			Expect(cond.ObservedGeneration).To(Equal(int64(4)))
+		})
+
+		It("writes Ready for an idle scaler that has none yet", func() {
+			idle := idleScaler(2)
+			idle.Status.ObservedGeneration = 2
+
+			persisted, err := runChain(idle)
+
+			Expect(err).ToNot(HaveOccurred())
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+		})
+
+		It("TestPeriodInvalidIdleScalerFlipsOnceSpecIsFixed", func() {
+			idle := idleScaler(3)
+			idle.Status.Comments = ptr.To("unable to load period")
+			shared.ApplyScalerInvalid(&idle.Status, 2, "unable to load period")
+
+			persisted, err := runChain(idle)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(persisted.Status.ObservedGeneration).To(Equal(int64(3)))
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+			Expect(persisted.Status.Comments).ToNot(BeNil())
+			Expect(*persisted.Status.Comments).To(Equal("time period processed"))
+		})
+
+		It("still skips the chain in a true steady state", func() {
+			idle := idleScaler(4)
+			shared.ApplyScalerReady(&idle.Status, 4, "noaction", 0, 0)
+			reconCtx.Scaler = idle
+
+			nextCalled := false
+			handler.SetNext(&testutil.MockHandler{
+				ExecuteFunc: func(_ *service.ReconciliationContext) error {
+					nextCalled = true
+					return nil
+				},
+			})
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+			Expect(nextCalled).To(BeFalse())
+		})
+	})
+
+	Context("When a run-once period was already applied", func() {
+		var (
+			runOnce         *kubecloudscalerv1alpha3.K8s
+			initialResource string
+		)
+
+		BeforeEach(func() {
+			runOnce = scaler.DeepCopy()
+			runOnce.Generation = 5
+			runOnce.Spec.Periods[0].Time.Recurring.Once = ptr.To(true)
+
+			active, err := periodPkg.New(&runOnce.Spec.Periods[0])
+			Expect(err).ToNot(HaveOccurred())
+			runOnce.Status.CurrentPeriod = &common.ScalerStatusPeriod{
+				Name:       "test-period",
+				Type:       string(common.PeriodTypeUp),
+				SpecSHA:    active.Hash,
+				Successful: []common.ScalerStatusSuccess{{Kind: "deployment", Name: "api"}},
+			}
+		})
+
+		execute := func() *kubecloudscalerv1alpha3.K8s {
+			reconCtx.Client = fakeclient.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(runOnce).
+				WithStatusSubresource(runOnce).
+				Build()
+			reconCtx.Scaler = runOnce.DeepCopy()
+
+			stored := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, stored)).To(Succeed())
+			initialResource = stored.ResourceVersion
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(BeNumerically(">", 0))
+
+			persisted := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			return persisted
+		}
+
+		It("refreshes observedGeneration and Ready when the status is stale", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 0, 1)
+
+			persisted := execute()
+
+			Expect(persisted.Status.ObservedGeneration).To(Equal(int64(5)))
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
+			Expect(cond.ObservedGeneration).To(Equal(int64(5)))
+			// The applied results are kept: the period is not scaled again.
+			Expect(persisted.Status.CurrentPeriod).ToNot(BeNil())
+			Expect(persisted.Status.CurrentPeriod.Successful).To(HaveLen(1))
+		})
+
+		It("does not write when the status is already current", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 5, "up", 0, 1)
+
+			persisted := execute()
+
+			Expect(persisted.ResourceVersion).To(Equal(initialResource), "no status patch was sent")
 		})
 	})
 
