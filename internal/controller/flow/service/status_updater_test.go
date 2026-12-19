@@ -160,7 +160,7 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 		ready := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
 		Expect(ready).ToNot(BeNil())
 		Expect(ready.Status).To(Equal(metav1.ConditionTrue))
-		Expect(ready.LastTransitionTime).To(Equal(seededTransition))
+		Expect(ready.LastTransitionTime.Time).To(BeTemporally("==", seededTransition.Time))
 		firstTransition := ready.LastTransitionTime
 
 		Expect(meta.FindStatusCondition(persisted.Status.Conditions, legacyProcessedConditionType)).To(BeNil())
@@ -175,7 +175,7 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 
 		readyAgain := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
 		Expect(readyAgain).ToNot(BeNil())
-		Expect(readyAgain.LastTransitionTime).To(Equal(firstTransition))
+		Expect(readyAgain.LastTransitionTime.Time).To(BeTemporally("==", firstTransition.Time))
 
 		Expect(meta.FindStatusCondition(persisted.Status.Conditions, legacyProcessedConditionType)).To(BeNil())
 	})
