@@ -3,6 +3,10 @@
 // +kubebuilder:object:generate=true
 package common
 
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
 // PeriodType represents the type of a scaling period.
 // +kubebuilder:validation:Enum=down;up
 type PeriodType string
@@ -84,29 +88,64 @@ type FixedPeriod struct {
 // ScalerStatus defines the observed state of Scaler.
 type ScalerStatus struct {
 	CurrentPeriod *ScalerStatusPeriod `json:"currentPeriod,omitempty"`
-	Comments      *string             `json:"comments,omitempty"`
+
+	// comments is a legacy, one-line human-readable summary. conditions[].message is canonical.
+	Comments *string `json:"comments,omitempty"`
+
+	// observedGeneration is the spec generation last reconciled.
+	// Clients compare it to metadata.generation; a lower value means the status is stale.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// conditions describe the scaler health.
+	// The only type is Ready.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	// +patchMergeKey=type
+	// +patchStrategy=merge
+	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 }
 
 // ScalerStatusPeriod defines the current period status for a scaler.
 type ScalerStatusPeriod struct {
-	Spec       *TimePeriod           `json:"spec"`
-	SpecSHA    string                `json:"specSHA"`
-	Name       string                `json:"name,omitempty"`
-	Type       string                `json:"type"`
+	Spec    *TimePeriod `json:"spec"`
+	SpecSHA string      `json:"specSHA"`
+	Name    string      `json:"name,omitempty"`
+	Type    string      `json:"type"`
+
+	// lastTransitionTime is when type or name last changed.
+	// It is domain state ("down since"), distinct from the Ready condition's lastTransitionTime,
+	// which also moves when a failure appears or clears.
+	// +optional
+	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
+
+	// +listType=atomic
 	Successful []ScalerStatusSuccess `json:"success,omitempty"`
-	Failed     []ScalerStatusFailed  `json:"failed,omitempty"`
+	// +listType=atomic
+	Failed []ScalerStatusFailed `json:"failed,omitempty"`
 }
 
 // ScalerStatusSuccess represents a successful scaling operation.
 type ScalerStatusSuccess struct {
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+
+	// namespace of the scaled object. Empty for cluster-scoped objects and for GCP resources.
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
 	Comment string `json:"comment,omitempty"`
 }
 
 // ScalerStatusFailed represents a failed scaling operation.
 type ScalerStatusFailed struct {
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+
+	// namespace of the scaled object. Empty for cluster-scoped objects and for GCP resources.
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
 	Reason string `json:"reason"`
 }

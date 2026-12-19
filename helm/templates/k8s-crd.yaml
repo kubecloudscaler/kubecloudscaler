@@ -240,7 +240,71 @@ spec:
             description: ScalerStatus defines the observed state of Scaler.
             properties:
               comments:
+                description: comments is a legacy, one-line human-readable summary.
+                  conditions[].message is canonical.
                 type: string
+              conditions:
+                description: |-
+                  conditions describe the scaler health.
+                  The only type is Ready.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      default: ""
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               currentPeriod:
                 description: ScalerStatusPeriod defines the current period status for
                   a scaler.
@@ -253,6 +317,10 @@ spec:
                           type: string
                         name:
                           type: string
+                        namespace:
+                          description: namespace of the scaled object. Empty for cluster-scoped
+                            objects and for GCP resources.
+                          type: string
                         reason:
                           type: string
                       required:
@@ -261,6 +329,14 @@ spec:
                       - reason
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
+                  lastTransitionTime:
+                    description: |-
+                      lastTransitionTime is when type or name last changed.
+                      It is domain state ("down since"), distinct from the Ready condition's lastTransitionTime,
+                      which also moves when a failure appears or clears.
+                    format: date-time
+                    type: string
                   name:
                     type: string
                   spec:
@@ -342,11 +418,16 @@ spec:
                           type: string
                         name:
                           type: string
+                        namespace:
+                          description: namespace of the scaled object. Empty for cluster-scoped
+                            objects and for GCP resources.
+                          type: string
                       required:
                       - kind
                       - name
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   type:
                     type: string
                 required:
@@ -354,6 +435,12 @@ spec:
                 - specSHA
                 - type
                 type: object
+              observedGeneration:
+                description: |-
+                  observedGeneration is the spec generation last reconciled.
+                  Clients compare it to metadata.generation; a lower value means the status is stale.
+                format: int64
+                type: integer
             type: object
         type: object
     served: true
@@ -584,7 +671,71 @@ spec:
             description: ScalerStatus defines the observed state of Scaler.
             properties:
               comments:
+                description: comments is a legacy, one-line human-readable summary.
+                  conditions[].message is canonical.
                 type: string
+              conditions:
+                description: |-
+                  conditions describe the scaler health.
+                  The only type is Ready.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      default: ""
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               currentPeriod:
                 description: ScalerStatusPeriod defines the current period status for
                   a scaler.
@@ -597,6 +748,10 @@ spec:
                           type: string
                         name:
                           type: string
+                        namespace:
+                          description: namespace of the scaled object. Empty for cluster-scoped
+                            objects and for GCP resources.
+                          type: string
                         reason:
                           type: string
                       required:
@@ -605,6 +760,14 @@ spec:
                       - reason
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
+                  lastTransitionTime:
+                    description: |-
+                      lastTransitionTime is when type or name last changed.
+                      It is domain state ("down since"), distinct from the Ready condition's lastTransitionTime,
+                      which also moves when a failure appears or clears.
+                    format: date-time
+                    type: string
                   name:
                     type: string
                   spec:
@@ -686,11 +849,16 @@ spec:
                           type: string
                         name:
                           type: string
+                        namespace:
+                          description: namespace of the scaled object. Empty for cluster-scoped
+                            objects and for GCP resources.
+                          type: string
                       required:
                       - kind
                       - name
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   type:
                     type: string
                 required:
@@ -698,13 +866,29 @@ spec:
                 - specSHA
                 - type
                 type: object
+              observedGeneration:
+                description: |-
+                  observedGeneration is the spec generation last reconciled.
+                  Clients compare it to metadata.generation; a lower value means the status is stale.
+                format: int64
+                type: integer
             type: object
         type: object
     served: true
     storage: false
     subresources:
       status: {}
-  - name: v1alpha3
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.currentPeriod.type
+      name: Period
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha3
     schema:
       openAPIV3Schema:
         description: K8s is the Schema for the k8s API
@@ -935,7 +1119,71 @@ spec:
             description: status defines the observed state of K8s
             properties:
               comments:
+                description: comments is a legacy, one-line human-readable summary.
+                  conditions[].message is canonical.
                 type: string
+              conditions:
+                description: |-
+                  conditions describe the scaler health.
+                  The only type is Ready.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      default: ""
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               currentPeriod:
                 description: ScalerStatusPeriod defines the current period status for
                   a scaler.
@@ -948,6 +1196,10 @@ spec:
                           type: string
                         name:
                           type: string
+                        namespace:
+                          description: namespace of the scaled object. Empty for cluster-scoped
+                            objects and for GCP resources.
+                          type: string
                         reason:
                           type: string
                       required:
@@ -956,6 +1208,14 @@ spec:
                       - reason
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
+                  lastTransitionTime:
+                    description: |-
+                      lastTransitionTime is when type or name last changed.
+                      It is domain state ("down since"), distinct from the Ready condition's lastTransitionTime,
+                      which also moves when a failure appears or clears.
+                    format: date-time
+                    type: string
                   name:
                     type: string
                   spec:
@@ -1037,11 +1297,16 @@ spec:
                           type: string
                         name:
                           type: string
+                        namespace:
+                          description: namespace of the scaled object. Empty for cluster-scoped
+                            objects and for GCP resources.
+                          type: string
                       required:
                       - kind
                       - name
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   type:
                     type: string
                 required:
@@ -1049,6 +1314,12 @@ spec:
                 - specSHA
                 - type
                 type: object
+              observedGeneration:
+                description: |-
+                  observedGeneration is the spec generation last reconciled.
+                  Clients compare it to metadata.generation; a lower value means the status is stale.
+                format: int64
+                type: integer
             type: object
         required:
         - spec
