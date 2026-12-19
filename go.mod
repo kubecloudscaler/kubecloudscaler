@@ -5,8 +5,8 @@ go 1.27.3
 require (
 	cloud.google.com/go/compute v1.77.0
 	github.com/actions/actions-runner-controller v0.27.7-0.20261218104035-98a91128d222
-	github.com/onsi/ginkgo/v2 v2.39.0
-	github.com/onsi/gomega v1.47.0
+	github.com/onsi/ginkgo/v2 v2.39.1
+	github.com/onsi/gomega v1.47.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.1
