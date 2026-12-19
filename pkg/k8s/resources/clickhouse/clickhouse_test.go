@@ -162,7 +162,7 @@ var _ = Describe("Clickhouse", func() {
 			success, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 
 			Expect(err).ToNot(HaveOccurred())
-			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "good"}))
+			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "good", Namespace: testNs}))
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Kind).To(Equal(chiKindLabel))
 			Expect(failed[0].Name).To(Equal("bad"))
@@ -228,7 +228,7 @@ var _ = Describe("Clickhouse", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
-			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "restored"}))
+			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "restored", Namespace: testNs}))
 			obj := get(chiGVR, "restored")
 			_, found = stopOf(obj)
 			Expect(found).To(BeFalse())
@@ -251,7 +251,7 @@ var _ = Describe("Clickhouse", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
-			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chkKindLabel, Name: "same-name"}))
+			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chkKindLabel, Name: "same-name", Namespace: testNs}))
 			for _, a := range dynClient.Actions() {
 				Expect(a.GetResource()).To(Equal(chkGVR))
 			}
@@ -272,7 +272,7 @@ var _ = Describe("Clickhouse", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(failed).To(BeEmpty())
-			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "same-name"}))
+			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "same-name", Namespace: testNs}))
 			for _, a := range dynClient.Actions() {
 				Expect(a.GetResource()).To(Equal(chiGVR))
 			}

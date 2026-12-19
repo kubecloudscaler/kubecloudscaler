@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -35,6 +36,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/handlers"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/testutil"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 )
 
 var _ = Describe("PeriodHandler", func() {
@@ -224,6 +226,44 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(persisted.Status.Comments).ToNot(BeNil(),
 				"status.comments must be persisted before CriticalError short-circuits the chain")
 			Expect(*persisted.Status.Comments).ToNot(BeEmpty())
+		})
+
+		It("TestPeriodInvalidSetsReady", func() {
+			scaler.Spec.Periods = []common.ScalerPeriod{
+				{
+					Name: "broken",
+					Type: common.PeriodTypeUp,
+					Time: common.TimePeriod{
+						Recurring: &common.RecurringPeriod{
+							Days:      []common.DayOfWeek{common.DayAll},
+							StartTime: "not-a-time",
+							EndTime:   "also-broken",
+							Once:      ptr.To(false),
+						},
+					},
+				},
+			}
+			reconCtx.Client = fakeclient.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				Build()
+			reconCtx.Scaler = scaler
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsCriticalError(err)).To(BeTrue())
+
+			persisted := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.Comments).ToNot(BeNil())
+			Expect(*persisted.Status.Comments).ToNot(BeEmpty())
+
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodInvalid))
 		})
 	})
 

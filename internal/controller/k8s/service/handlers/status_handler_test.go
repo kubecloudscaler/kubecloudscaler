@@ -25,6 +25,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -41,6 +42,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/handlers"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 var _ = Describe("StatusHandler", func() {
@@ -405,6 +407,67 @@ var _ = Describe("StatusHandler", func() {
 
 			Expect(handler.Execute(reconCtx)).To(Succeed())
 			Expect(patchCalls).To(Equal(2))
+		})
+	})
+
+	Context("Ready condition and observedGeneration", func() {
+		It("TestStatusHandlerSetsReady", func() {
+			scaler.Generation = 7
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				Build()
+			reconCtx.Period = &periodPkg.Period{Type: common.PeriodTypeDown, Name: "nightly-down"}
+			reconCtx.SuccessResults = []common.ScalerStatusSuccess{
+				{Kind: "deployment", Name: "app"},
+			}
+			reconCtx.FailedResults = []common.ScalerStatusFailed{}
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+
+			persisted := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.ObservedGeneration).To(Equal(scaler.Generation))
+
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
+		})
+
+		It("TestStatusHandlerSkipsEqualPatch", func() {
+			reconCtx.Period = &periodPkg.Period{Type: common.PeriodTypeDown, Name: "nightly-down"}
+			reconCtx.SuccessResults = []common.ScalerStatusSuccess{
+				{Kind: "deployment", Name: "app"},
+			}
+			reconCtx.FailedResults = []common.ScalerStatusFailed{}
+
+			var patchCalls int
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						ctx context.Context,
+						c client.Client,
+						subResourceName string,
+						obj client.Object,
+						patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patchCalls++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build()
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(patchCalls).To(Equal(1))
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(patchCalls).To(Equal(1), "the second run computes the same status and must not patch again")
 		})
 	})
 })

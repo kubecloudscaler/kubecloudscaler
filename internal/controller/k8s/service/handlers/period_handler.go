@@ -28,6 +28,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 	k8sUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils"
 	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
@@ -156,18 +157,30 @@ func (h *PeriodHandler) resolveActivePeriod(ctx *service.ReconciliationContext) 
 	return period, nil
 }
 
-// patchStatusComments persists only status.comments via a status-subresource patch with
-// optimistic locking + retry on conflict. Scoped tightly so spec is never transmitted.
+// patchStatusComments persists status.comments, the Ready condition, and observedGeneration
+// via a status-subresource patch with optimistic locking + retry on conflict. This is the
+// period-invalid path (design 7.1): Ready=False/PeriodInvalid, observedGeneration from the
+// generation this reconcile observed (ctx.Scaler.Generation, the Fetch-time read — PeriodHandler
+// runs before any later Get, so this is also the generation at the time of this call).
 // NotFound from the inner Get is treated as a no-op (the scaler was deleted between
 // FetchHandler and here; there is nothing to patch).
 func patchStatusComments(ctx *service.ReconciliationContext, comments *string) error {
+	generation := ctx.Scaler.Generation
+
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &kubecloudscalerv1alpha3.K8s{}
 		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
 			return err
 		}
 		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		original := latest.Status.DeepCopy()
+
 		latest.Status.Comments = comments
+		shared.ApplyScalerReady(&latest.Status, generation, "", 0, 0, true)
+
+		if shared.ScalerStatusEqual(*original, latest.Status) {
+			return nil
+		}
 		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
 	})
 	if apierrors.IsNotFound(err) {

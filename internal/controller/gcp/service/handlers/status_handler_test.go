@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -39,7 +40,9 @@ import (
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service/handlers"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 var _ = Describe("StatusHandler", func() {
@@ -498,6 +501,41 @@ var _ = Describe("StatusHandler", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(reconCtx.RequeueAfter).To(Equal(utils.ReconcileSuccessDuration))
+		})
+	})
+
+	Context("Ready condition and observedGeneration", func() {
+		It("TestGcpStatusHandlerSetsReady", func() {
+			scaler.Generation = 7
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				Build()
+
+			reconCtx = &service.ReconciliationContext{
+				Ctx:     context.Background(),
+				Request: ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:  k8sClient,
+				Logger:  &logger,
+				Scaler:  scaler,
+				Period:  &periodPkg.Period{Type: common.PeriodTypeDown, Name: "nightly-down"},
+				SuccessResults: []common.ScalerStatusSuccess{
+					{Kind: "instance", Name: "instance-1"},
+				},
+				FailedResults: []common.ScalerStatusFailed{},
+			}
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+
+			persisted := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(k8sClient.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, persisted)).To(Succeed())
+			Expect(persisted.Status.ObservedGeneration).To(Equal(scaler.Generation))
+
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
 		})
 	})
 })

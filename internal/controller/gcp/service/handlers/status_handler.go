@@ -21,6 +21,8 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,8 +31,13 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 )
+
+// gcpGroupResource identifies Gcp objects for synthesizing a conflict error when a fresher
+// generation is observed mid-retry (see Execute).
+var gcpGroupResource = schema.GroupResource{Group: "kubecloudscaler.cloud", Resource: "gcps"}
 
 // StatusHandler updates the scaler status with operation results.
 // This is the final handler in the chain and persists results to Kubernetes.
@@ -159,12 +166,47 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	// would alias the `Spec *TimePeriod` pointer and the Successful/Failed slices.
 	desiredPeriod := scaler.Status.CurrentPeriod.DeepCopy()
 
+	// observedGeneration is the generation this reconcile observed — the Fetch-time read, not
+	// a later Get inside the retry below. A newer generation there means the spec changed
+	// concurrently and this reconcile's resolved period no longer matches it.
+	generation := scaler.Generation
+	periodType := ""
+	if ctx.Period != nil {
+		periodType = string(ctx.Period.Type)
+	}
+	failedCount := len(ctx.FailedResults)
+	successCount := len(ctx.SuccessResults)
+	now := metav1.Now()
+
+	// Re-fetching is also how PreservePeriodTransition sees the still-persisted previous
+	// period: scaler.Status.CurrentPeriod was already overwritten in place by PeriodHandler
+	// earlier in the chain.
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, scaler); err != nil {
 			return err
 		}
-		scaler.Status.CurrentPeriod = desiredPeriod.DeepCopy()
+
+		if scaler.Generation > generation {
+			// The spec changed after this reconcile started. Publishing a status built from
+			// the generation we observed would be stale; requeue instead (design 7.3).
+			return apierrors.NewConflict(gcpGroupResource, scaler.Name, fmt.Errorf(
+				"observed generation %d is stale: object is now at generation %d", generation, scaler.Generation,
+			))
+		}
+
+		original := scaler.Status.DeepCopy()
+
+		nextPeriod := desiredPeriod.DeepCopy()
+		shared.PreservePeriodTransition(scaler.Status.CurrentPeriod, nextPeriod, now)
+		// Restore desired status onto the freshly-fetched object (preserves resourceVersion).
+		scaler.Status.CurrentPeriod = nextPeriod
 		scaler.Status.Comments = ptr.To(comments)
+		shared.ApplyScalerReady(&scaler.Status, generation, periodType, failedCount, successCount, false)
+
+		if shared.ScalerStatusEqual(*original, scaler.Status) {
+			return nil
+		}
+
 		return ctx.Client.Status().Update(ctx.Ctx, scaler)
 	})
 }
