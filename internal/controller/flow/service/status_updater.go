@@ -55,31 +55,30 @@ func NewStatusUpdaterService(client client.Client, logger *zerolog.Logger) *Stat
 }
 
 // UpdateFlowStatus persists the status built by the status handler: observedGeneration, the
-// Ready condition, currentPeriod, and resources. generation is the generation observed at
-// the start of this reconcile (never a later Get inside the retry below — same rule as the
-// K8s/Gcp status handlers). When the stored Flow is already at a newer generation the write is
-// abandoned and shared.ErrStaleGeneration is returned; the generation change re-enqueues the
-// Flow, so callers requeue instead of reporting a failure.
+// conditions (Ready), currentPeriod, and resources. desired.ObservedGeneration is the
+// generation observed at the start of this reconcile (never a later Get inside the retry
+// below — same rule as the K8s/Gcp status handlers). When the stored Flow is already at a
+// newer generation the write is abandoned and shared.ErrStaleGeneration is returned; the
+// generation change re-enqueues the Flow, so callers requeue instead of reporting a failure.
 //
-// Write hygiene (shared by the K8s, Gcp, and Flow status handlers):
-//   - condition is set through meta.SetStatusCondition, so lastTransitionTime only moves
-//     when the condition status changes. UpdateFlowStatus never assigns it itself.
-//   - the legacy "Processed" condition type is removed so Ready is the only type a Flow
-//     carries going forward.
+// Write hygiene:
+//   - conditions are set through meta.SetStatusCondition, so lastTransitionTime only moves
+//     when the condition status changes. UpdateFlowStatus never assigns it itself (shared
+//     with the K8s and Gcp status handlers).
 //   - the status patch is skipped when the desired status is semantically equal to the
-//     stored one.
-//   - persistence is an optimistic-locked merge patch with conflict retry, scoped to the
-//     status subresource.
+//     stored one (shared with the K8s and Gcp status handlers).
+//   - Flow only: the legacy "Processed" condition type is removed so Ready is the only type
+//     a Flow carries going forward.
+//   - Flow (and K8s): persistence is an optimistic-locked merge patch with conflict retry,
+//     scoped to the status subresource. The Gcp handler uses a status Update guarded by the
+//     fetched resourceVersion.
 func (s *StatusUpdaterService) UpdateFlowStatus(
 	ctx context.Context,
 	flow *kubecloudscalerv1alpha3.Flow,
-	generation int64,
-	condition metav1.Condition,
-	currentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus,
-	resources []kubecloudscalerv1alpha3.FlowResourceStatus,
+	desired kubecloudscalerv1alpha3.FlowStatus,
 ) error {
 	flowKey := client.ObjectKeyFromObject(flow)
-	condition.ObservedGeneration = generation
+	generation := desired.ObservedGeneration
 	patched := false
 
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -98,10 +97,13 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 		original := latest.Status.DeepCopy()
 
 		latest.Status.ObservedGeneration = generation
-		latest.Status.CurrentPeriod = currentPeriod
-		latest.Status.Resources = resources
+		latest.Status.CurrentPeriod = desired.CurrentPeriod
+		latest.Status.Resources = desired.Resources
 		meta.RemoveStatusCondition(&latest.Status.Conditions, legacyProcessedConditionType)
-		meta.SetStatusCondition(&latest.Status.Conditions, condition)
+		for _, condition := range desired.Conditions {
+			condition.ObservedGeneration = generation
+			meta.SetStatusCondition(&latest.Status.Conditions, condition)
+		}
 
 		if flowStatusEqual(*original, latest.Status) {
 			return nil
@@ -115,25 +117,26 @@ func (s *StatusUpdaterService) UpdateFlowStatus(
 	})
 	if err != nil {
 		if errors.Is(err, shared.ErrStaleGeneration) {
-			s.logger.Debug().Err(err).Str("name", flow.Name).Msg("flow spec changed during reconcile, skipping status write")
+			// Logged once by the caller, which also owns the requeue.
 			return err
 		}
 		if apierrors.IsNotFound(err) {
 			// Flow was deleted mid-reconcile — nothing to update.
-			s.logger.Debug().Msg("flow vanished before status could be updated, skipping")
+			s.logger.Debug().Str("name", flow.Name).Msg("flow vanished before status could be updated, skipping")
 			return nil
 		}
-		s.logger.Error().Err(err).Msg("unable to update flow status")
-		return err
+		// Logged by the controller, which receives this error through the status handler.
+		return fmt.Errorf("patch flow status: %w", err)
 	}
 
 	if patched {
-		s.logger.Info().
-			Str("name", flow.Name).
-			Str("condition", condition.Type).
-			Str("status", string(condition.Status)).
-			Str("reason", condition.Reason).
-			Msg("flow status updated")
+		logEvent := s.logger.Info().Str("name", flow.Name)
+		if ready := meta.FindStatusCondition(desired.Conditions, shared.ConditionTypeReady); ready != nil {
+			logEvent = logEvent.
+				Str("status", string(ready.Status)).
+				Str("reason", ready.Reason)
+		}
+		logEvent.Msg("flow status updated")
 	}
 
 	return nil
@@ -151,7 +154,8 @@ func flowStatusEqual(a, b kubecloudscalerv1alpha3.FlowStatus) bool {
 //
 //   - Reconciled: processing succeeded and every child is Ready=True, or there are no
 //     children.
-//   - ChildrenNotReady: a child exists with no Ready condition yet (empty status).
+//   - ChildrenNotReady: a child exists with no Ready condition yet (empty status), or with
+//     Ready=Unknown.
 //   - ChildScalingFailed: any child is Ready=False. Checked before ChildrenNotReady so a
 //     definite failure is never masked by an unrelated child that simply hasn't reported
 //     yet.

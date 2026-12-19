@@ -22,7 +22,7 @@ FetchHandler -> FinalizerHandler -> ProcessingHandler -> StatusHandler
   (ValidationError) or RecoverableError independently of the chain's returned error —
   StatusHandler failing to persist must not downgrade a ValidationError to a hot-requeuing
   RecoverableError.
-- **StatusHandler** - Lists the K8s/Gcp children this Flow owns and builds
+- **StatusHandler** - Lists the K8s/Gcp children labelled `flow=<name>` and builds
   `status.resources` from each child's labels (`flow`, `resource`), current period, and
   `Ready` condition. Evaluates `status.currentPeriod` as the parent window
   (`spec.periods`, without any per-resource delay). Rolls `ctx.ProcessingError` and the
@@ -31,7 +31,10 @@ FetchHandler -> FinalizerHandler -> ProcessingHandler -> StatusHandler
   `StatusUpdater`. `InvalidFlow` covers any processing failure, including a period that
   cannot be evaluated; its message names the cause. `status.resources` is sorted by Kind
   then Name so equal statuses compare equal. A stale-generation write is skipped and
-  requeued. Arms the success requeue
+  requeued. If listing the children fails, no status is written (Ready keeps its previous
+  value) and a RecoverableError is returned, unless processing failed: then `InvalidFlow` is
+  still written with the previous `status.resources`. A period that cannot be evaluated is
+  returned as a CriticalError after the status write. Arms the success requeue
   (`ReconcileSuccessDuration`) only when processing actually succeeded; transient
   processing failures fall through to the controller's `ReconcileErrorDuration` default.
 
@@ -45,7 +48,8 @@ Injected services:
   collision-safe names via `childResourceName`
 - **ResourceMapper** - Maps flow definitions to resource specs; `*ValidationError` for
   ambiguous / unknown / duplicate resources
-- **StatusUpdater** - Persists `status.observedGeneration`, `Ready`, `currentPeriod`, and
+- **StatusUpdater** - Takes the desired `FlowStatus` (its `observedGeneration` is the single
+  generation source) and persists `status.observedGeneration`, `Ready`, `currentPeriod`, and
   `resources` via an optimistic-locked merge patch with conflict retry; skips the patch
   when the desired status is semantically equal to the stored one; removes the legacy
   `Processed` condition type

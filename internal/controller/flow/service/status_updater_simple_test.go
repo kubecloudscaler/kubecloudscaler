@@ -73,7 +73,10 @@ var _ = Describe("StatusUpdaterService", func() {
 					Message: "0 children ready",
 				}
 
-				err = svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)
+				err = svc.UpdateFlowStatus(context.Background(), flow, kubecloudscalerv1alpha3.FlowStatus{
+					ObservedGeneration: flow.Generation,
+					Conditions:         []metav1.Condition{condition},
+				})
 				Expect(err).ToNot(HaveOccurred())
 			})
 		})
@@ -99,7 +102,10 @@ var _ = Describe("StatusUpdaterService", func() {
 					Message: "flow processing failed",
 				}
 
-				err = svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)
+				err = svc.UpdateFlowStatus(context.Background(), flow, kubecloudscalerv1alpha3.FlowStatus{
+					ObservedGeneration: flow.Generation,
+					Conditions:         []metav1.Condition{condition},
+				})
 				Expect(err).ToNot(HaveOccurred())
 			})
 		})

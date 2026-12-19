@@ -18,6 +18,7 @@ package handlers_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -185,6 +186,23 @@ var _ = Describe("StatusHandler", func() {
 			Expect(shared.IsRecoverableError(err)).To(BeTrue())
 			Expect(updater.CallCount).To(Equal(0))
 		})
+
+		It("still publishes InvalidFlow with the previous resources when processing failed", func() {
+			previous := []kubecloudscalerv1alpha3.FlowResourceStatus{{Kind: "K8s", Name: "web"}}
+			reconCtx.Flow.Status.Resources = previous
+			reconCtx.ProcessingError = errors.New("boom")
+			reconCtx.Client = &erroringListClient{Client: reconCtx.Client}
+			h := handlers.NewStatusHandler(updater)
+
+			err := h.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(shared.IsRecoverableError(err)).To(BeTrue())
+			Expect(updater.CallCount).To(Equal(1))
+			Expect(updater.LastCondition.Reason).To(Equal(shared.ReasonInvalidFlow))
+			Expect(updater.LastCondition.Message).To(Equal("boom"))
+			Expect(updater.LastResources).To(Equal(previous))
+		})
 	})
 
 	Context("When the client lists children in an unstable order", func() {
@@ -276,7 +294,15 @@ var _ = Describe("StatusHandler", func() {
 			}
 			h := handlers.NewStatusHandler(updater)
 
-			Expect(h.Execute(reconCtx)).To(Succeed())
+			err := h.Execute(reconCtx)
+
+			// The status is still written, then the spec error is reported as critical so
+			// metrics and logs agree with Ready=False.
+			Expect(err).To(HaveOccurred())
+			Expect(shared.IsCriticalError(err)).To(BeTrue())
+			Expect(errors.Is(err, periodPkg.ErrStartAfterEnd)).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(BeZero(), "the success cadence must not be armed")
+			Expect(updater.CallCount).To(Equal(1))
 			Expect(updater.LastCondition.Status).To(Equal(metav1.ConditionFalse))
 			Expect(updater.LastCondition.Reason).To(Equal(shared.ReasonInvalidFlow))
 			Expect(updater.LastCondition.Message).To(ContainSubstring("evaluate flow period"))
@@ -290,10 +316,7 @@ var _ = Describe("StatusHandler", func() {
 			updater.UpdateFlowStatusFunc = func(
 				_ context.Context,
 				_ *kubecloudscalerv1alpha3.Flow,
-				_ int64,
-				_ metav1.Condition,
-				_ *kubecloudscalerv1alpha3.FlowPeriodStatus,
-				_ []kubecloudscalerv1alpha3.FlowResourceStatus,
+				_ kubecloudscalerv1alpha3.FlowStatus,
 			) error {
 				return fmt.Errorf("update: %w", shared.NewStaleGenerationError(3, 4))
 			}
@@ -309,10 +332,7 @@ var _ = Describe("StatusHandler", func() {
 			updater.UpdateFlowStatusFunc = func(
 				_ context.Context,
 				_ *kubecloudscalerv1alpha3.Flow,
-				_ int64,
-				_ metav1.Condition,
-				_ *kubecloudscalerv1alpha3.FlowPeriodStatus,
-				_ []kubecloudscalerv1alpha3.FlowResourceStatus,
+				_ kubecloudscalerv1alpha3.FlowStatus,
 			) error {
 				return fmt.Errorf("boom")
 			}

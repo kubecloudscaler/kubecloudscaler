@@ -144,11 +144,9 @@ type MockStatusUpdater struct {
 	UpdateFlowStatusFunc func(
 		ctx context.Context,
 		flow *kubecloudscalerv1alpha3.Flow,
-		generation int64,
-		condition metav1.Condition,
-		currentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus,
-		resources []kubecloudscalerv1alpha3.FlowResourceStatus,
+		desired kubecloudscalerv1alpha3.FlowStatus,
 	) error
+	LastStatus        *kubecloudscalerv1alpha3.FlowStatus
 	LastCondition     *metav1.Condition
 	LastGeneration    int64
 	LastCurrentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus
@@ -156,22 +154,25 @@ type MockStatusUpdater struct {
 	CallCount         int
 }
 
+// UpdateFlowStatus records the desired status (and its first condition, the Ready condition
+// the handler builds) and delegates to UpdateFlowStatusFunc when set.
 func (m *MockStatusUpdater) UpdateFlowStatus(
 	ctx context.Context,
 	flow *kubecloudscalerv1alpha3.Flow,
-	generation int64,
-	condition metav1.Condition,
-	currentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus,
-	resources []kubecloudscalerv1alpha3.FlowResourceStatus,
+	desired kubecloudscalerv1alpha3.FlowStatus,
 ) error {
 	m.CallCount++
-	copied := condition
-	m.LastCondition = &copied
-	m.LastGeneration = generation
-	m.LastCurrentPeriod = currentPeriod
-	m.LastResources = resources
+	copied := desired.DeepCopy()
+	m.LastStatus = copied
+	m.LastCondition = nil
+	if len(copied.Conditions) > 0 {
+		m.LastCondition = &copied.Conditions[0]
+	}
+	m.LastGeneration = desired.ObservedGeneration
+	m.LastCurrentPeriod = desired.CurrentPeriod
+	m.LastResources = desired.Resources
 	if m.UpdateFlowStatusFunc != nil {
-		return m.UpdateFlowStatusFunc(ctx, flow, generation, condition, currentPeriod, resources)
+		return m.UpdateFlowStatusFunc(ctx, flow, desired)
 	}
 	return nil
 }

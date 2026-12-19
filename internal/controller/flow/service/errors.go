@@ -58,9 +58,6 @@ const (
 	ReasonUnknownResourceType       ValidationReason = "UnknownResourceType"
 	ReasonMissingK8sResource        ValidationReason = "MissingK8sResource"
 	ReasonMissingGcpResource        ValidationReason = "MissingGcpResource"
-	// ReasonProcessingFailed is the fallback reason for non-validation processing errors.
-	// Kept here so the full set of reasons lives in one place.
-	ReasonProcessingFailed ValidationReason = "ProcessingFailed"
 )
 
 // ValidationError marks a user-config error that will not be resolved by a retry. The Flow

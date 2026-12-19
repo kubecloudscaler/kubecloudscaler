@@ -149,7 +149,10 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 		}
 
 		// First write: Ready stays True, so lastTransitionTime keeps the seeded value.
-		Expect(svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)).To(Succeed())
+		Expect(svc.UpdateFlowStatus(context.Background(), flow, kubecloudscalerv1alpha3.FlowStatus{
+			ObservedGeneration: flow.Generation,
+			Conditions:         []metav1.Condition{condition},
+		})).To(Succeed())
 
 		persisted := &kubecloudscalerv1alpha3.Flow{}
 		Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(flow), persisted)).To(Succeed())
@@ -163,7 +166,10 @@ var _ = Describe("StatusUpdaterService Ready migration", func() {
 		Expect(meta.FindStatusCondition(persisted.Status.Conditions, legacyProcessedConditionType)).To(BeNil())
 
 		// Second write, same Ready=True status: lastTransitionTime must not move.
-		Expect(svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)).To(Succeed())
+		Expect(svc.UpdateFlowStatus(context.Background(), flow, kubecloudscalerv1alpha3.FlowStatus{
+			ObservedGeneration: flow.Generation,
+			Conditions:         []metav1.Condition{condition},
+		})).To(Succeed())
 
 		Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(flow), persisted)).To(Succeed())
 
@@ -198,7 +204,10 @@ var _ = Describe("StatusUpdaterService stale generation", func() {
 			Reason: shared.ReasonReconciled,
 		}
 
-		err := svc.UpdateFlowStatus(context.Background(), flow, flow.Generation-1, condition, nil, nil)
+		err := svc.UpdateFlowStatus(context.Background(), flow, kubecloudscalerv1alpha3.FlowStatus{
+			ObservedGeneration: flow.Generation - 1,
+			Conditions:         []metav1.Condition{condition},
+		})
 
 		Expect(err).To(MatchError(shared.ErrStaleGeneration))
 
