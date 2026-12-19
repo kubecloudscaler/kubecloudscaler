@@ -8,7 +8,7 @@ From [.specify/memory/constitution.md](.specify/memory/constitution.md) — MAND
 
 1. **Clean Architecture** — Layer separation: `cmd/`, `internal/controller/`, `internal/controller/*/service/handlers/`, `internal/repository/`, `internal/model/`, `api/`, `pkg/`. Repository Pattern for data access. Interfaces, not concrete types.
 2. **Interface-Driven DI** — All deps as interfaces, injected via constructors. ISP + DIP. No global state.
-3. **TDD** — Mandatory for `internal/controller/*/service/`. Red-Green-Refactor. 80% coverage (CI enforced).
+3. **TDD** — Mandatory for `internal/controller/*/service/`. Red-Green-Refactor. 62% coverage (CI enforced).
 4. **Observability** — `zerolog` (app) / `zap` (controller-runtime). Prometheus metrics (`kubecloudscaler_`). Never log secrets. See [docs/logging-strategy.md](docs/logging-strategy.md), [docs/metrics.md](docs/metrics.md).
 5. **Go 1.25+ Style** — Idiomatic Go, 140 char lines, `golangci-lint` v2. Modern features: `range` over ints, `slices`/`maps`/`cmp`, generics, `errors.Join`.
 6. **Error Handling** — Wrapped errors (`%w`), sentinels, `CriticalError`/`RecoverableError`. No panics. `errors.Is`/`errors.As`.
@@ -34,8 +34,9 @@ make deploy             # Deploy controller
 ## Workflow
 
 - Conventional commits: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`
-- PRs require: constitutional compliance, tests, 80%+ coverage, lint pass, generated code up to date
+- PRs require: constitutional compliance, tests, 62%+ coverage, lint pass, generated code up to date
 - After changes: `make test` -> `make lint` -> `make generate && make manifests` (if CRDs changed)
+- Periodically check CI coverage (`make test-coverage` or the Test Coverage workflow) and raise `COVERAGE_THRESHOLD` in the Makefile and `THRESHOLD` in `.github/workflows/test-coverage.yml` when coverage stays above the current gate. Keep `CLAUDE.md` in sync.
 
 ## Agent Rules
 

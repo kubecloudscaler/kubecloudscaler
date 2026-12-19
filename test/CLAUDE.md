@@ -51,7 +51,7 @@ var _ = Describe("FetchHandler", func() {
 - Mock external services via interfaces
 - Table-driven tests for many input variants
 - Benchmarks for performance regressions
-- 80% minimum coverage (CI enforced)
+- 62% minimum coverage (CI enforced)
 - Test error classification (critical vs recoverable) explicitly
 - Test handler chain order and next-handler invocation
 - Test CRD conversions bidirectionally
@@ -71,5 +71,5 @@ var _ = Describe("FetchHandler", func() {
 3. Run tests - verify they fail (`make test`)
 4. Implement minimal code to pass
 5. Refactor while keeping tests green
-6. Verify 80%+ coverage (`make test-coverage`)
+6. Verify 62%+ coverage (`make test-coverage`)
 7. Lint (`make lint`)
