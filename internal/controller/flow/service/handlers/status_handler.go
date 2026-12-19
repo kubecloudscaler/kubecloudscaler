@@ -51,7 +51,7 @@ func (h *StatusHandler) Execute(ctx *service.FlowReconciliationContext) error {
 	cond := ctx.Condition
 	if cond == nil {
 		cond = &metav1.Condition{
-			Type:    "Processed",
+			Type:    conditionTypeProcessed,
 			Status:  metav1.ConditionTrue,
 			Reason:  "ProcessingSucceeded",
 			Message: "Flow processed successfully",

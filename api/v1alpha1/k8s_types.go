@@ -81,7 +81,3 @@ type K8sList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []K8s `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&K8s{}, &K8sList{})
-}
