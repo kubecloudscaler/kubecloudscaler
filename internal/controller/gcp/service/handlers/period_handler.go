@@ -121,8 +121,7 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	// cycle. If we just transitioned from an active period the scaling handler must still run
 	// to restore resource state, and so must a retry of a restore that left failures.
 	// During deletion (ShouldFinalize), never skip: StatusHandler must run to restore, hold, or remove the finalizer.
-	if !ctx.ShouldFinalize && !prevFailed &&
-		prevPeriodName == periodPkg.NoactionPeriodName && period.Name == periodPkg.NoactionPeriodName {
+	if shouldSkipNoaction(ctx, prevPeriodName, prevFailed) {
 		ctx.Logger.Debug().Str("period", periodPkg.NoactionPeriodName).Msg("no action period, skipping")
 		ctx.SkipRemaining = true
 		ctx.RequeueAfter = utils.ReconcileSuccessDuration
@@ -134,6 +133,15 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 		return h.next.Execute(ctx)
 	}
 	return nil
+}
+
+// shouldSkipNoaction reports whether the period is still "noaction" (steady state) and the previous
+// run restored every resource. During deletion it is always false.
+func shouldSkipNoaction(ctx *service.ReconciliationContext, prevPeriodName string, prevFailed bool) bool {
+	if ctx.ShouldFinalize || prevFailed {
+		return false
+	}
+	return prevPeriodName == periodPkg.NoactionPeriodName && ctx.Period.Name == periodPkg.NoactionPeriodName
 }
 
 // SetNext sets the next handler in the chain.

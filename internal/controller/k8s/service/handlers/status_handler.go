@@ -54,31 +54,7 @@ func NewStatusHandler() service.Handler {
 func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	// Handle finalizer cleanup if the object is being deleted
 	if ctx.ShouldFinalize {
-		if utils.HoldFinalizerForRestore(ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp, time.Now()) {
-			return h.holdFinalizer(ctx)
-		}
-		if ctx.Scaler.Spec.Config.RestoreOnDelete && len(ctx.FailedResults) > 0 {
-			ctx.Logger.Error().
-				Interface("failed", ctx.FailedResults).
-				Time("deadline", utils.RestoreOnDeleteDeadline(ctx.Scaler.DeletionTimestamp)).
-				Msg("restore on delete gave up, resources left unrestored")
-		}
-		ctx.Logger.Info().Str("name", ctx.Scaler.Name).Msg("removing finalizer")
-		if err := patchRemoveFinalizer(ctx); err != nil {
-			if apierrors.IsNotFound(err) {
-				// Scaler has already been fully deleted — cleanup is done.
-				ctx.Logger.Debug().Msg("scaler already gone, finalizer cleanup is a no-op")
-				ctx.RequeueAfter = 0
-				return nil
-			}
-			ctx.Logger.Error().Err(err).Msg("failed to remove finalizer")
-			ctx.RequeueAfter = utils.ReconcileErrorDuration
-			return service.NewRecoverableError(err)
-		}
-		controllerutil.RemoveFinalizer(ctx.Scaler, ScalerFinalizer)
-		// Finalizer removed successfully, no requeue needed
-		ctx.RequeueAfter = 0
-		return nil
+		return h.finalize(ctx)
 	}
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
@@ -117,6 +93,36 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 // SetNext establishes the next handler in the chain.
 func (h *StatusHandler) SetNext(next service.Handler) {
 	h.next = next
+}
+
+// finalize holds the finalizer while a restoreOnDelete restore fails within its deadline,
+// and removes it otherwise.
+func (h *StatusHandler) finalize(ctx *service.ReconciliationContext) error {
+	if utils.HoldFinalizerForRestore(ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp, time.Now()) {
+		return h.holdFinalizer(ctx)
+	}
+	if ctx.Scaler.Spec.Config.RestoreOnDelete && len(ctx.FailedResults) > 0 {
+		ctx.Logger.Error().
+			Interface("failed", ctx.FailedResults).
+			Time("deadline", utils.RestoreOnDeleteDeadline(ctx.Scaler.DeletionTimestamp)).
+			Msg("restore on delete gave up, resources left unrestored")
+	}
+	ctx.Logger.Info().Str("name", ctx.Scaler.Name).Msg("removing finalizer")
+	if err := patchRemoveFinalizer(ctx); err != nil {
+		if apierrors.IsNotFound(err) {
+			// Scaler has already been fully deleted — cleanup is done.
+			ctx.Logger.Debug().Msg("scaler already gone, finalizer cleanup is a no-op")
+			ctx.RequeueAfter = 0
+			return nil
+		}
+		ctx.Logger.Error().Err(err).Msg("failed to remove finalizer")
+		ctx.RequeueAfter = utils.ReconcileErrorDuration
+		return service.NewRecoverableError(err)
+	}
+	controllerutil.RemoveFinalizer(ctx.Scaler, ScalerFinalizer)
+	// Finalizer removed successfully, no requeue needed
+	ctx.RequeueAfter = 0
+	return nil
 }
 
 // holdFinalizer keeps the finalizer of a scaler being deleted while its restore fails, so the
