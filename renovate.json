@@ -52,10 +52,6 @@
         "sigs.k8s.io/controller-runtime/**",
         "sigs.k8s.io/controller-tools",
         "sigs.k8s.io/controller-tools/**",
-        "sigs.k8s.io/structured-merge-diff/**",
-        "kubernetes-sigs/controller-tools"
-      ],
-      "matchDepNames": [
         "kubernetes-sigs/controller-tools"
       ],
       "enabled": true,
@@ -126,17 +122,16 @@
         "minor",
         "patch"
       ],
-      "matchCurrentVersion": "!/^0/",
+      "matchCurrentVersion": "!/^v?0/",
       "automerge": true
     },
     {
       "description": "Never automerge Kubernetes or Go toolchain updates",
       "matchPackageNames": [
         "k8s.io/**",
-        "sigs.k8s.io/**"
-      ],
-      "matchDepNames": [
+        "sigs.k8s.io/**",
         "golangci/golangci-lint",
+        "github.com/golangci/golangci-lint/**",
         "kubernetes-sigs/controller-tools"
       ],
       "automerge": false
