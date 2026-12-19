@@ -61,7 +61,7 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
 		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Debug().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -142,7 +142,7 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
 		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Debug().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -160,8 +160,11 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 	return nil
 }
 
-// persistStatus writes the in-memory period, the scaling results and comments to the status
-// subresource via an optimistic-locked merge patch, re-fetching and retrying on 409 conflicts.
+// persistStatus writes the in-memory period, the scaling results, comments, observedGeneration
+// and the Ready condition to the status subresource via an optimistic-locked merge patch,
+// re-fetching and retrying on 409 conflicts. The patch is skipped when the status is
+// semantically unchanged, and abandoned with shared.ErrStaleGeneration when the stored
+// generation is newer than the one this reconcile observed.
 func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	if ctx.Scaler.Status.CurrentPeriod == nil {
 		ctx.Scaler.Status.CurrentPeriod = &common.ScalerStatusPeriod{}
@@ -209,7 +212,7 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 		shared.PreservePeriodTransition(latest.Status.CurrentPeriod, nextPeriod, now)
 		latest.Status.CurrentPeriod = nextPeriod
 		latest.Status.Comments = ptr.To(comments)
-		shared.ApplyScalerReady(&latest.Status, generation, periodType, failedCount, successCount)
+		shared.ApplyScalerReady(&latest.Status, generation, periodType, successCount, failedCount)
 
 		if shared.ScalerStatusEqual(*original, latest.Status) {
 			return nil

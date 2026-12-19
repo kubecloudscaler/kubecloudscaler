@@ -70,8 +70,13 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 
 	if err := persistStatus(ctx, "time period processed"); err != nil {
 		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Debug().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
+			return nil
+		}
+		if apierrors.IsNotFound(err) {
+			// Scaler was deleted mid-reconcile — nothing to update.
+			ctx.Logger.Debug().Msg("scaler vanished before status could be updated, skipping")
 			return nil
 		}
 		ctx.Logger.Error().Err(err).Msg("unable to update scaler status")
@@ -139,7 +144,7 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
 		if errors.Is(err, shared.ErrStaleGeneration) {
-			ctx.Logger.Debug().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
+			ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
 			ctx.RequeueAfter = shared.StaleGenerationRequeueAfter
 			return nil
 		}
@@ -157,8 +162,12 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 	return nil
 }
 
-// persistStatus writes the in-memory period, the scaling results and comments to the status
-// subresource, re-fetching and retrying on 409 conflicts.
+// persistStatus writes the in-memory period, the scaling results, comments, observedGeneration
+// and the Ready condition to the status subresource with a status Update (protected by the
+// fetched resourceVersion), re-fetching and retrying on 409 conflicts. The write is skipped
+// when the status is semantically unchanged, and abandoned with shared.ErrStaleGeneration when
+// the stored generation is newer than the one this reconcile observed. ctx.Scaler is not
+// replaced by the fetched copy.
 func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	scaler := ctx.Scaler
 	if scaler.Status.CurrentPeriod == nil {
@@ -188,31 +197,32 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	// period: scaler.Status.CurrentPeriod was already overwritten in place by PeriodHandler
 	// earlier in the chain.
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, scaler); err != nil {
+		latest := &kubecloudscalerv1alpha3.Gcp{}
+		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
 			return err
 		}
 
-		if scaler.Generation > generation {
+		if latest.Generation > generation {
 			// The spec changed after this reconcile started. Publishing a status built from
 			// the generation we observed would be stale; the generation change already
 			// re-enqueues the object, so give up instead of retrying.
-			return shared.NewStaleGenerationError(generation, scaler.Generation)
+			return shared.NewStaleGenerationError(generation, latest.Generation)
 		}
 
-		original := scaler.Status.DeepCopy()
+		original := latest.Status.DeepCopy()
 
 		nextPeriod := desiredPeriod.DeepCopy()
-		shared.PreservePeriodTransition(scaler.Status.CurrentPeriod, nextPeriod, now)
+		shared.PreservePeriodTransition(latest.Status.CurrentPeriod, nextPeriod, now)
 		// Restore desired status onto the freshly-fetched object (preserves resourceVersion).
-		scaler.Status.CurrentPeriod = nextPeriod
-		scaler.Status.Comments = ptr.To(comments)
-		shared.ApplyScalerReady(&scaler.Status, generation, periodType, failedCount, successCount)
+		latest.Status.CurrentPeriod = nextPeriod
+		latest.Status.Comments = ptr.To(comments)
+		shared.ApplyScalerReady(&latest.Status, generation, periodType, successCount, failedCount)
 
-		if shared.ScalerStatusEqual(*original, scaler.Status) {
+		if shared.ScalerStatusEqual(*original, latest.Status) {
 			return nil
 		}
 
-		return ctx.Client.Status().Update(ctx.Ctx, scaler)
+		return ctx.Client.Status().Update(ctx.Ctx, latest)
 	})
 }
 

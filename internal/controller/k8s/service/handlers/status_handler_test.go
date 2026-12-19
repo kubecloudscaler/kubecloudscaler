@@ -114,6 +114,14 @@ var _ = Describe("StatusHandler", func() {
 		})
 	})
 
+	Context("When the scaler is deleted before the status write", func() {
+		It("returns nil without an error", func() {
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+		})
+	})
+
 	Context("When finalizer cleanup is requested", func() {
 		It("should remove the finalizer and not set requeue", func() {
 			controllerutil.AddFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)
@@ -134,6 +142,7 @@ var _ = Describe("StatusHandler", func() {
 			scaler.Spec.Config.RestoreOnDelete = true
 			controllerutil.AddFinalizer(scaler, handlers.ScalerFinalizer)
 			scaler.SetDeletionTimestamp(&metav1.Time{Time: deletedAt})
+			scaler.Generation = 5
 			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(scaler).WithStatusSubresource(scaler).Build()
 			reconCtx.ShouldFinalize = true
 			failed = []common.ScalerStatusFailed{{Kind: "deployments", Name: "app", Reason: "conflict"}}
@@ -152,6 +161,75 @@ var _ = Describe("StatusHandler", func() {
 			Expect(controllerutil.ContainsFinalizer(latest, handlers.ScalerFinalizer)).To(BeTrue())
 			Expect(latest.Status.CurrentPeriod.Failed).To(Equal(failed))
 			Expect(*latest.Status.Comments).To(ContainSubstring("restore on delete failed"))
+			Expect(latest.Status.ObservedGeneration).To(Equal(int64(5)))
+			cond := meta.FindStatusCondition(latest.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(shared.ReasonScalingFailed))
+			Expect(cond.ObservedGeneration).To(Equal(int64(5)))
+		})
+
+		It("keeps the finalizer and requeues shortly when the stored generation is newer", func() {
+			setupDeleting(time.Now())
+			stored := scaler.DeepCopy()
+			stored.Generation = 6
+
+			var patches int
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(stored).
+				WithStatusSubresource(stored).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Patch: func(
+						ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption,
+					) error {
+						patches++
+						return c.Patch(ctx, obj, patch, opts...)
+					},
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build()
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+
+			Expect(patches).To(BeZero(), "neither status nor finalizer may be written")
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.StaleGenerationRequeueAfter))
+			latest := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(latest, handlers.ScalerFinalizer)).To(BeTrue())
+			Expect(latest.Status.Conditions).To(BeEmpty())
+		})
+
+		It("does not write again while the restore keeps failing the same way", func() {
+			setupDeleting(time.Now())
+			var patches int
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build()
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(patches).To(Equal(1))
+
+			reconCtx.RequeueAfter = 0
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(patches).To(Equal(1), "the comment deadline derives from deletionTimestamp, so the status is unchanged")
 		})
 
 		It("removes the finalizer once the bound is reached", func() {

@@ -230,7 +230,7 @@ var _ = Describe("StatusHandler", func() {
 		})
 	})
 
-	Context("DeepCopy isolation between snapshot and Get-overwritten scaler", func() {
+	Context("DeepCopy isolation between snapshot and the fetched scaler", func() {
 		It("writes the ctx-sourced Successful/Failed slices, not the server-side state", func() {
 			// Pre-populate the server-side Status with different slice contents than what the
 			// handler will write from ctx — a shallow *scaler.Status.CurrentPeriod copy would
@@ -323,6 +323,7 @@ var _ = Describe("StatusHandler", func() {
 			scaler.Spec.Config.RestoreOnDelete = true
 			scaler.SetFinalizers([]string{handlers.ScalerFinalizer})
 			scaler.SetDeletionTimestamp(&metav1.Time{Time: deletedAt})
+			scaler.Generation = 5
 			failed = []common.ScalerStatusFailed{{Kind: "vm-instances", Name: "vm-1", Reason: "operation failed"}}
 			reconCtx = &service.ReconciliationContext{
 				Ctx:            context.Background(),
@@ -353,6 +354,70 @@ var _ = Describe("StatusHandler", func() {
 			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
 			Expect(latest.Status.CurrentPeriod.Failed).To(Equal(failed))
 			Expect(*latest.Status.Comments).To(ContainSubstring("restore on delete failed"))
+			Expect(latest.Status.ObservedGeneration).To(Equal(int64(5)))
+			cond := meta.FindStatusCondition(latest.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).NotTo(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cond.Reason).To(Equal(shared.ReasonScalingFailed))
+			Expect(cond.ObservedGeneration).To(Equal(int64(5)))
+		})
+
+		It("keeps the finalizer and requeues shortly when the stored generation is newer", func() {
+			setupDeleting(time.Now())
+			stored := scaler.DeepCopy()
+			stored.Generation = 6
+
+			var writes int
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(stored).
+				WithStatusSubresource(stored).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Patch: func(
+						ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption,
+					) error {
+						writes++
+						return c.Patch(ctx, obj, patch, opts...)
+					},
+					SubResourceUpdate: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					) error {
+						writes++
+						return c.Status().Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+
+			Expect(writes).To(BeZero(), "neither status nor finalizer may be written")
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.StaleGenerationRequeueAfter))
+			Expect(finalizerOnServer()).To(BeTrue())
+		})
+
+		It("does not write again while the restore keeps failing the same way", func() {
+			setupDeleting(time.Now())
+			var updates int
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					) error {
+						updates++
+						return c.Status().Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(updates).To(Equal(1))
+
+			reconCtx.RequeueAfter = 0
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(updates).To(Equal(1), "the comment deadline derives from deletionTimestamp, so the status is unchanged")
 		})
 
 		It("removes the finalizer once the bound is reached", func() {
@@ -536,6 +601,51 @@ var _ = Describe("StatusHandler", func() {
 			Expect(cond).ToNot(BeNil())
 			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
 			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
+		})
+
+		It("skips the status Update when nothing changed", func() {
+			var updates int
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					) error {
+						updates++
+						return c.Status().Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+			reconCtx = &service.ReconciliationContext{
+				Ctx:            context.Background(),
+				Request:        ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:         k8sClient,
+				Logger:         &logger,
+				Scaler:         scaler,
+				Period:         &periodPkg.Period{Type: common.PeriodTypeDown, Name: "nightly-down"},
+				SuccessResults: []common.ScalerStatusSuccess{{Kind: "vm-instances", Name: "vm-1"}},
+				FailedResults:  []common.ScalerStatusFailed{},
+			}
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(updates).To(Equal(1))
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(updates).To(Equal(1), "the second run computes the same status and must not update again")
+		})
+
+		It("returns nil without an error when the scaler is deleted before the status write", func() {
+			reconCtx = &service.ReconciliationContext{
+				Ctx:     context.Background(),
+				Request: ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:  fake.NewClientBuilder().WithScheme(scheme).Build(),
+				Logger:  &logger,
+				Scaler:  scaler,
+			}
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
 		})
 
 		It("requeues without writing or retrying when the stored generation is newer", func() {

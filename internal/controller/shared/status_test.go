@@ -53,7 +53,7 @@ func TestApplyScalerReady(t *testing.T) {
 
 			status := &common.ScalerStatus{}
 
-			ApplyScalerReady(status, generation, tt.periodType, tt.failed, success)
+			ApplyScalerReady(status, generation, tt.periodType, success, tt.failed)
 
 			assert.Equal(t, generation, status.ObservedGeneration)
 			require.Len(t, status.Conditions, 1)
@@ -120,11 +120,11 @@ func TestReadyLastTransitionTimeStable(t *testing.T) {
 
 	status := &common.ScalerStatus{}
 
-	ApplyScalerReady(status, 1, "down", 0, 2)
+	ApplyScalerReady(status, 1, "down", 2, 0)
 	require.Len(t, status.Conditions, 1)
 	first := status.Conditions[0].LastTransitionTime
 
-	ApplyScalerReady(status, 1, "down", 0, 2)
+	ApplyScalerReady(status, 1, "down", 2, 0)
 	require.Len(t, status.Conditions, 1)
 	second := status.Conditions[0].LastTransitionTime
 

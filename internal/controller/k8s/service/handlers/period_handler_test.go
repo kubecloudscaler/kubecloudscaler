@@ -18,6 +18,7 @@ package handlers_test
 
 import (
 	"context"
+	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,7 +30,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
@@ -347,6 +350,42 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(*persisted.Status.Comments).To(Equal("time period processed"))
 		})
 
+		It("recovers from a failed noaction restore, then skips the chain again", func() {
+			idle := idleScaler(4)
+			idle.Status.CurrentPeriod.Failed = []common.ScalerStatusFailed{
+				{Kind: "deployments", Name: "app", Reason: "conflict"},
+			}
+			shared.ApplyScalerReady(&idle.Status, 4, "noaction", 0, 1)
+
+			// The previous run left failures, so the chain runs and the successful retry
+			// clears them: Ready flips to True/NoAction.
+			persisted, err := runChain(idle)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.SkipRemaining).To(BeFalse())
+			Expect(persisted.Status.CurrentPeriod.Failed).To(BeEmpty())
+			cond := meta.FindStatusCondition(persisted.Status.Conditions, shared.ConditionTypeReady)
+			Expect(cond).ToNot(BeNil())
+			Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cond.Reason).To(Equal(shared.ReasonNoAction))
+
+			// The next reconcile is a true steady state and skips the chain.
+			reconCtx.Scaler = persisted.DeepCopy()
+			reconCtx.SkipRemaining = false
+			reconCtx.RequeueAfter = 0
+			nextCalled := false
+			handler.SetNext(&testutil.MockHandler{
+				ExecuteFunc: func(_ *service.ReconciliationContext) error {
+					nextCalled = true
+					return nil
+				},
+			})
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+			Expect(nextCalled).To(BeFalse())
+		})
+
 		It("still skips the chain in a true steady state", func() {
 			idle := idleScaler(4)
 			shared.ApplyScalerReady(&idle.Status, 4, "noaction", 0, 0)
@@ -409,7 +448,7 @@ var _ = Describe("PeriodHandler", func() {
 		}
 
 		It("refreshes observedGeneration and Ready when the status is stale", func() {
-			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 0, 1)
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 1, 0)
 
 			persisted := execute()
 
@@ -424,8 +463,55 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(persisted.Status.CurrentPeriod.Successful).To(HaveLen(1))
 		})
 
+		It("requeues the refresh soon when the status write fails", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 1, 0)
+			reconCtx.Client = fakeclient.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(runOnce).
+				WithStatusSubresource(runOnce).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						_ context.Context, _ client.Client, _ string, _ client.Object, _ client.Patch,
+						_ ...client.SubResourcePatchOption,
+					) error {
+						return errors.New("status patch failure")
+					},
+				}).
+				Build()
+			reconCtx.Scaler = runOnce.DeepCopy()
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.SkipRemaining).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.TransientRequeueAfter))
+		})
+
+		It("does not publish the refresh when the stored generation is newer", func() {
+			shared.ApplyScalerReady(&runOnce.Status, 4, "up", 1, 0)
+			stored := runOnce.DeepCopy()
+			stored.Generation = 6
+			var patches int
+			reconCtx.Client = fakeclient.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(stored).
+				WithStatusSubresource(stored).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
+				}).
+				Build()
+			reconCtx.Scaler = runOnce.DeepCopy()
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(patches).To(BeZero())
+		})
+
 		It("does not write when the status is already current", func() {
-			shared.ApplyScalerReady(&runOnce.Status, 5, "up", 0, 1)
+			shared.ApplyScalerReady(&runOnce.Status, 5, "up", 1, 0)
 
 			persisted := execute()
 

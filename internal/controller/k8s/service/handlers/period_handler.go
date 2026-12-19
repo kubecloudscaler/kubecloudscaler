@@ -132,33 +132,46 @@ func (h *PeriodHandler) resolveActivePeriod(ctx *service.ReconciliationContext) 
 	)
 	if err != nil {
 		if errors.Is(err, utils.ErrRunOncePeriod) && !ctx.ShouldFinalize {
-			ctx.Logger.Info().Msg("run-once period detected, requeuing until period ends")
-			h.refreshRunOnceStatus(ctx, period)
-			if ctx.RequeueAfter == 0 {
-				d := time.Until(period.EndTime.Add(RequeueDelaySeconds * time.Second))
-				if d <= 0 {
-					// Period already ended — avoid an immediate-requeue hot loop.
-					d = MinRequeueAfter
-				}
-				ctx.RequeueAfter = d
-			}
-			ctx.SkipRemaining = true
+			h.handleRunOnce(ctx, period)
 			return period, nil
 		}
 
 		ctx.Logger.Error().Err(err).Msg("unable to validate period")
 		comments := ptr.To(err.Error())
 		ctx.Scaler.Status.Comments = comments
-		// Best-effort persist of Comments and Ready so the user sees why reconciliation failed. A
-		// CriticalError stops the chain before StatusHandler runs, so without this the
-		// in-memory mutation would never reach the cluster. Patch failure is only logged —
-		// the original validation error is still surfaced to the controller.
+		// Best-effort persist of Comments, Ready and observedGeneration so the user sees why
+		// reconciliation failed. A CriticalError stops the chain before StatusHandler runs, so
+		// without this the in-memory mutation would never reach the cluster. Patch failure is
+		// only logged — the original validation error is still surfaced to the controller,
+		// whose backoff retries the reconcile.
 		if patchErr := patchPeriodInvalidStatus(ctx, comments); patchErr != nil {
-			ctx.Logger.Warn().Err(patchErr).Msg("failed to persist status.comments")
+			ctx.Logger.Error().Err(patchErr).Msg("failed to persist period-invalid status")
 		}
 		return nil, service.NewCriticalError(err)
 	}
 	return period, nil
+}
+
+// handleRunOnce stops the chain for a run-once period that was already applied and requeues
+// at period end. A failed status refresh is retried soon instead, since period end can be
+// hours away.
+func (h *PeriodHandler) handleRunOnce(ctx *service.ReconciliationContext, period *periodPkg.Period) {
+	ctx.Logger.Info().Msg("run-once period detected, requeuing until period ends")
+	if refreshErr := h.refreshRunOnceStatus(ctx, period); refreshErr != nil {
+		ctx.Logger.Error().Err(refreshErr).Msg("failed to refresh status for run-once period")
+		if ctx.RequeueAfter == 0 {
+			ctx.RequeueAfter = shared.TransientRequeueAfter
+		}
+	}
+	if ctx.RequeueAfter == 0 {
+		d := time.Until(period.EndTime.Add(RequeueDelaySeconds * time.Second))
+		if d <= 0 {
+			// Period already ended — avoid an immediate-requeue hot loop.
+			d = MinRequeueAfter
+		}
+		ctx.RequeueAfter = d
+	}
+	ctx.SkipRemaining = true
 }
 
 // refreshRunOnceStatus writes a status-only refresh for a run-once period that was already
@@ -166,26 +179,23 @@ func (h *PeriodHandler) resolveActivePeriod(ctx *service.ReconciliationContext) 
 // edited since, or the scaler predates Ready). The run-once early exit never reaches
 // StatusHandler, so without this the status would stay behind until the period ends. The
 // persisted success/failure results are kept: the period is not scaled again, only
-// observedGeneration, Ready and comments are refreshed. Failure to persist is only logged,
-// the run-once requeue still happens.
-func (h *PeriodHandler) refreshRunOnceStatus(ctx *service.ReconciliationContext, period *periodPkg.Period) {
+// observedGeneration, Ready and comments are refreshed. A failure is returned so the caller
+// can requeue the refresh soon instead of at period end.
+func (h *PeriodHandler) refreshRunOnceStatus(ctx *service.ReconciliationContext, period *periodPkg.Period) error {
 	if shared.StatusIsCurrent(&ctx.Scaler.Status, ctx.Scaler.Generation) {
-		return
+		return nil
 	}
 
 	generation := ctx.Scaler.Generation
-	err := patchScalerStatus(ctx, func(status *common.ScalerStatus) {
-		failed, success := 0, 0
+	return patchScalerStatus(ctx, func(status *common.ScalerStatus) {
+		success, failed := 0, 0
 		if status.CurrentPeriod != nil {
-			failed = len(status.CurrentPeriod.Failed)
 			success = len(status.CurrentPeriod.Successful)
+			failed = len(status.CurrentPeriod.Failed)
 		}
 		status.Comments = ptr.To("time period processed")
-		shared.ApplyScalerReady(status, generation, string(period.Type), failed, success)
+		shared.ApplyScalerReady(status, generation, string(period.Type), success, failed)
 	})
-	if err != nil {
-		ctx.Logger.Warn().Err(err).Msg("failed to refresh status for run-once period")
-	}
 }
 
 // patchPeriodInvalidStatus persists status.comments, the Ready condition, and
@@ -204,14 +214,20 @@ func patchPeriodInvalidStatus(ctx *service.ReconciliationContext, comments *stri
 
 // patchScalerStatus applies mutate to a freshly fetched scaler and persists the result via a
 // status-subresource patch with optimistic locking + retry on conflict. The patch is skipped
-// when mutate leaves the status semantically unchanged. NotFound from the inner Get is
-// treated as a no-op (the scaler was deleted between FetchHandler and here; there is nothing
-// to patch).
+// when mutate leaves the status semantically unchanged. Two outcomes are treated as a no-op:
+// NotFound from the inner Get (the scaler was deleted between FetchHandler and here; there is
+// nothing to patch), and a stored generation newer than the one this reconcile observed (the
+// spec changed concurrently; the generation change re-enqueues the object, and writing now
+// would publish a status built from the older spec), same guard as persistStatus.
 func patchScalerStatus(ctx *service.ReconciliationContext, mutate func(status *common.ScalerStatus)) error {
+	generation := ctx.Scaler.Generation
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &kubecloudscalerv1alpha3.K8s{}
 		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
 			return err
+		}
+		if latest.Generation > generation {
+			return shared.NewStaleGenerationError(generation, latest.Generation)
 		}
 		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		original := latest.Status.DeepCopy()
@@ -224,6 +240,10 @@ func patchScalerStatus(ctx *service.ReconciliationContext, mutate func(status *c
 		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
 	})
 	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if errors.Is(err, shared.ErrStaleGeneration) {
+		ctx.Logger.Info().Err(err).Msg("scaler spec changed during reconcile, skipping status write")
 		return nil
 	}
 	return err

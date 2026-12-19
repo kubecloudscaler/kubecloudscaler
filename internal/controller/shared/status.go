@@ -44,7 +44,7 @@ const (
 	// child is Ready=True, or there is no child.
 	ReasonReconciled = "Reconciled"
 	// ReasonChildrenNotReady is the Flow Ready reason when a child exists with no Ready
-	// condition yet.
+	// condition yet, or with Ready=Unknown.
 	ReasonChildrenNotReady = "ChildrenNotReady"
 	// ReasonChildScalingFailed is the Flow Ready reason when any owned child is Ready=False.
 	ReasonChildScalingFailed = "ChildScalingFailed"
@@ -65,9 +65,11 @@ const (
 // ErrStaleGeneration reports that a status write was abandoned because the stored object is
 // at a newer metadata.generation than the one this reconcile observed. Publishing a status
 // built from the older generation would be wrong, and the generation change already
-// re-enqueues the object, so callers requeue and log at Debug instead of retrying or
+// re-enqueues the object, so callers requeue and log at Info instead of retrying or
 // reporting an error. It is deliberately not a 409 Conflict: retry.RetryOnConflict would burn
-// every attempt on the same, unchanging generation.
+// every attempt on the same, unchanging generation. It is intentionally neither a
+// CriticalError nor a RecoverableError: handlers consume it themselves (return nil with a
+// short requeue) and never pass it up the chain.
 var ErrStaleGeneration = errors.New("observed generation is stale")
 
 // NewStaleGenerationError wraps ErrStaleGeneration with the observed and current
@@ -94,7 +96,7 @@ func NewStaleGenerationError(observed, current int64) error {
 // ApplyScalerReady goes through meta.SetStatusCondition and never assigns
 // LastTransitionTime itself, so lastTransitionTime only moves when the condition status
 // changes.
-func ApplyScalerReady(status *common.ScalerStatus, generation int64, periodType string, failed int, success int) {
+func ApplyScalerReady(status *common.ScalerStatus, generation int64, periodType string, success, failed int) {
 	status.ObservedGeneration = generation
 
 	condStatus := metav1.ConditionTrue
