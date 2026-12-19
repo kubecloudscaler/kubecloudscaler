@@ -36,6 +36,11 @@ import (
 // maxDNS1123SubdomainLength is the upper bound on a Kubernetes resource name.
 const maxDNS1123SubdomainLength = 253
 
+const (
+	flowLabel     = "flow"
+	resourceLabel = "resource"
+)
+
 // ResourceCreatorService handles creation of K8s and GCP resources
 type ResourceCreatorService struct {
 	client client.Client
@@ -69,8 +74,8 @@ func (c *ResourceCreatorService) CreateK8sResource(
 		ObjectMeta: metav1.ObjectMeta{
 			Name: childResourceName(flow.Name, resourceName),
 			Labels: map[string]string{
-				"flow":     flow.Name,
-				"resource": resourceName,
+				flowLabel:     flow.Name,
+				resourceLabel: resourceName,
 			},
 		},
 		Spec: kubecloudscalerv1alpha3.K8sSpec{
@@ -96,8 +101,8 @@ func (c *ResourceCreatorService) CreateGcpResource(
 		ObjectMeta: metav1.ObjectMeta{
 			Name: childResourceName(flow.Name, resourceName),
 			Labels: map[string]string{
-				"flow":     flow.Name,
-				"resource": resourceName,
+				flowLabel:     flow.Name,
+				resourceLabel: resourceName,
 			},
 		},
 		Spec: kubecloudscalerv1alpha3.GcpSpec{
@@ -127,6 +132,65 @@ func (c *ResourceCreatorService) persistFlowChildResource(
 		Str("name", obj.GetName()).
 		Int("periods", len(allPeriods)).
 		Msgf("created/updated %s resource", kindLabel)
+	return nil
+}
+
+// DeleteOrphanedChildren removes child K8s and Gcp scalers owned by the flow whose resource
+// label is no longer declared in the flow spec.
+func (c *ResourceCreatorService) DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error {
+	wanted := make(map[string]struct{}, len(flow.Spec.Resources.K8s)+len(flow.Spec.Resources.Gcp))
+	for _, res := range flow.Spec.Resources.K8s {
+		wanted[res.Name] = struct{}{}
+	}
+	for _, res := range flow.Spec.Resources.Gcp {
+		wanted[res.Name] = struct{}{}
+	}
+
+	if err := c.deleteOrphanedK8s(ctx, flow, wanted); err != nil {
+		return err
+	}
+	return c.deleteOrphanedGcp(ctx, flow, wanted)
+}
+
+func (c *ResourceCreatorService) deleteOrphanedK8s(
+	ctx context.Context,
+	flow *kubecloudscalerv1alpha3.Flow,
+	wanted map[string]struct{},
+) error {
+	var list kubecloudscalerv1alpha3.K8sList
+	if err := c.client.List(ctx, &list, client.MatchingLabels{flowLabel: flow.Name}); err != nil {
+		return fmt.Errorf("list flow k8s children: %w", err)
+	}
+	for i := range list.Items {
+		child := &list.Items[i]
+		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
+			continue
+		}
+		if err := c.client.Delete(ctx, child); err != nil {
+			return fmt.Errorf("delete orphaned k8s child %s: %w", child.Name, err)
+		}
+	}
+	return nil
+}
+
+func (c *ResourceCreatorService) deleteOrphanedGcp(
+	ctx context.Context,
+	flow *kubecloudscalerv1alpha3.Flow,
+	wanted map[string]struct{},
+) error {
+	var list kubecloudscalerv1alpha3.GcpList
+	if err := c.client.List(ctx, &list, client.MatchingLabels{flowLabel: flow.Name}); err != nil {
+		return fmt.Errorf("list flow gcp children: %w", err)
+	}
+	for i := range list.Items {
+		child := &list.Items[i]
+		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
+			continue
+		}
+		if err := c.client.Delete(ctx, child); err != nil {
+			return fmt.Errorf("delete orphaned gcp child %s: %w", child.Name, err)
+		}
+	}
 	return nil
 }
 

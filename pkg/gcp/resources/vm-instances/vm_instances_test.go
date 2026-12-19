@@ -8,6 +8,8 @@ import (
 	"github.com/rs/zerolog/log"
 
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/period"
@@ -81,6 +83,21 @@ var _ = Describe("ComputeInstances", func() {
 				ci, err = New(ctx, config)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("project ID cannot be empty"))
+				Expect(ci).To(BeNil())
+			})
+		})
+
+		Context("when labelSelector uses matchExpressions", func() {
+			It("should return an error", func() {
+				config.LabelSelector = &metav1.LabelSelector{
+					MatchExpressions: []metav1.LabelSelectorRequirement{{
+						Key:      "env",
+						Operator: metav1.LabelSelectorOpExists,
+					}},
+				}
+
+				ci, err := New(ctx, config)
+				Expect(err).To(HaveOccurred())
 				Expect(ci).To(BeNil())
 			})
 		})

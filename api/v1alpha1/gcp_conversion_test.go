@@ -177,6 +177,7 @@ func TestGcpConversion_BackwardRoundTrip(t *testing.T) {
 					Resources: common.Resources{
 						Types:         []common.ResourceKind{common.ResourceVMInstances},
 						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"pool": "workers"}},
+						Names:         []string{"vm-a", "vm-b"},
 					},
 					Config: v1alpha3.GcpConfig{
 						ProjectID:         "prod-project",
@@ -243,6 +244,7 @@ func TestGcpConversion_BackwardRoundTrip(t *testing.T) {
 			assert.Equal(t, tt.src.Spec.Config.DefaultPeriodType, result.Spec.Config.DefaultPeriodType)
 			assert.Equal(t, tt.src.Spec.Resources.Types, result.Spec.Resources.Types)
 			assert.Equal(t, tt.src.Spec.Resources.LabelSelector, result.Spec.Resources.LabelSelector)
+			assert.Equal(t, tt.src.Spec.Resources.Names, result.Spec.Resources.Names)
 			assert.Equal(t, tt.src.Status, result.Status)
 
 			require.Len(t, result.Spec.Periods, len(tt.src.Spec.Periods))

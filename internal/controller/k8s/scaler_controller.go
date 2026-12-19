@@ -116,7 +116,7 @@ func (r *ScalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		if service.IsCriticalError(err) {
 			rec.RecordReconcile(metrics.ControllerK8sScaler, metrics.ResultCriticalError, duration)
 			logger.Error().Err(err).Msg("critical error during reconciliation")
-			return ctrl.Result{}, client.IgnoreNotFound(err)
+			return ctrl.Result{}, err
 		}
 		if service.IsRecoverableError(err) {
 			rec.RecordReconcile(metrics.ControllerK8sScaler, metrics.ResultRecoverableError, duration)

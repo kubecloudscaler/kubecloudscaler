@@ -24,6 +24,10 @@ func New(ctx context.Context, config *gcpUtils.Config) (*VMInstances, error) {
 		return nil, fmt.Errorf("project ID cannot be empty")
 	}
 
+	if err := gcpUtils.ValidateLabelSelector(config.LabelSelector); err != nil {
+		return nil, fmt.Errorf("invalid label selector: %w", err)
+	}
+
 	return &VMInstances{
 		Config: config,
 		Period: config.Period,

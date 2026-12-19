@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rs/zerolog"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -54,7 +53,6 @@ func (c *clusterItem) SetAnnotations(annotations map[string]string) {
 // clusterLister implements ResourceLister for CloudNativePG Clusters.
 type clusterLister struct {
 	client dynamic.NamespaceableResourceInterface
-	logger *zerolog.Logger
 }
 
 func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
@@ -68,13 +66,7 @@ func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.
 		item := &list.Items[i]
 		cluster := &Cluster{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, cluster); err != nil {
-			if l.logger != nil {
-				l.logger.Warn().Err(err).
-					Str("namespace", namespace).
-					Str("name", item.GetName()).
-					Msg("skipping Cluster item due to conversion failure")
-			}
-			continue
+			return nil, fmt.Errorf("convert Cluster %s/%s: %w", namespace, item.GetName(), err)
 		}
 		items = append(items, &clusterItem{
 			Cluster:      cluster,

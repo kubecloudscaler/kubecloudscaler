@@ -24,6 +24,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/config"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
 	k8sClient "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils/client"
@@ -107,7 +108,7 @@ func (h *AuthHandler) Execute(ctx *service.ReconciliationContext) error {
 		secret = &corev1.Secret{}
 		if err := ctx.Client.Get(ctx.Ctx, namespacedSecret, secret); err != nil {
 			ctx.Logger.Error().Err(err).Msg("unable to fetch secret")
-			return service.NewCriticalError(fmt.Errorf("unable to fetch auth secret: %w", err))
+			return h.authFailure(ctx, fmt.Errorf("unable to fetch auth secret: %w", err))
 		}
 		ctx.Secret = secret
 		key = cacheKey{namespace: secretNamespace, name: *ctx.Scaler.Spec.Config.AuthSecret}
@@ -135,6 +136,21 @@ func (h *AuthHandler) Execute(ctx *service.ReconciliationContext) error {
 		return h.next.Execute(ctx)
 	}
 	return nil
+}
+
+func (h *AuthHandler) authFailure(ctx *service.ReconciliationContext, err error) error {
+	if ctx.ShouldFinalize {
+		ctx.FailedResults = append(ctx.FailedResults, common.ScalerStatusFailed{
+			Kind:   "auth",
+			Name:   "auth-secret",
+			Reason: err.Error(),
+		})
+		if h.next != nil && !ctx.SkipRemaining {
+			return h.next.Execute(ctx)
+		}
+		return nil
+	}
+	return service.NewRecoverableError(err)
 }
 
 // SetNext establishes the next handler in the chain.

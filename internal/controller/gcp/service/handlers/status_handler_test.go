@@ -191,21 +191,22 @@ var _ = Describe("StatusHandler", func() {
 		})
 	})
 
-	Context("When client Status Update fails", func() {
+	Context("When client Status Patch fails", func() {
 		BeforeEach(func() {
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(scaler).
 				WithStatusSubresource(scaler).
 				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func(
-						ctx context.Context,
-						c client.Client,
-						subResourceName string,
-						obj client.Object,
-						opts ...client.SubResourceUpdateOption,
+					SubResourcePatch: func(
+						_ context.Context,
+						_ client.Client,
+						_ string,
+						_ client.Object,
+						_ client.Patch,
+						_ ...client.SubResourcePatchOption,
 					) error {
-						return fmt.Errorf("status update failure")
+						return fmt.Errorf("status patch failure")
 					},
 				}).
 				Build()
@@ -276,23 +277,28 @@ var _ = Describe("StatusHandler", func() {
 	})
 
 	Context("Retry-on-conflict when updating status", func() {
-		It("retries once on a 409 and succeeds on the second Update", func() {
+		It("retries once on a 409 and succeeds on the second Patch", func() {
+			gvr := schema.GroupResource{Group: "kubecloudscaler.cloud", Resource: "gcps"}
+			var calls int
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(scaler).
 				WithStatusSubresource(scaler).
 				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func() func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
-						var calls int
-						gvr := schema.GroupResource{Group: "kubecloudscaler.cloud", Resource: "gcps"}
-						return func(ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-							calls++
-							if calls == 1 {
-								return apierrors.NewConflict(gvr, obj.GetName(), fmt.Errorf("conflict"))
-							}
-							return c.Status().Update(ctx, obj, opts...)
+					SubResourcePatch: func(
+						ctx context.Context,
+						c client.Client,
+						_ string,
+						obj client.Object,
+						patch client.Patch,
+						opts ...client.SubResourcePatchOption,
+					) error {
+						calls++
+						if calls == 1 {
+							return apierrors.NewConflict(gvr, obj.GetName(), fmt.Errorf("conflict"))
 						}
-					}(),
+						return c.Status().Patch(ctx, obj, patch, opts...)
+					},
 				}).
 				Build()
 
@@ -379,11 +385,12 @@ var _ = Describe("StatusHandler", func() {
 						writes++
 						return c.Patch(ctx, obj, patch, opts...)
 					},
-					SubResourceUpdate: func(
-						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
 					) error {
 						writes++
-						return c.Status().Update(ctx, obj, opts...)
+						return c.Status().Patch(ctx, obj, patch, opts...)
 					},
 				}).
 				Build()
@@ -397,27 +404,28 @@ var _ = Describe("StatusHandler", func() {
 
 		It("does not write again while the restore keeps failing the same way", func() {
 			setupDeleting(time.Now())
-			var updates int
+			var patches int
 			reconCtx.Client = fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(scaler).
 				WithStatusSubresource(scaler).
 				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func(
-						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
 					) error {
-						updates++
-						return c.Status().Update(ctx, obj, opts...)
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
 					},
 				}).
 				Build()
 
 			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
-			Expect(updates).To(Equal(1))
+			Expect(patches).To(Equal(1))
 
 			reconCtx.RequeueAfter = 0
 			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
-			Expect(updates).To(Equal(1), "the comment deadline derives from deletionTimestamp, so the status is unchanged")
+			Expect(patches).To(Equal(1), "the comment deadline derives from deletionTimestamp, so the status is unchanged")
 		})
 
 		It("removes the finalizer once the bound is reached", func() {
@@ -450,14 +458,15 @@ var _ = Describe("StatusHandler", func() {
 				WithObjects(scaler).
 				WithStatusSubresource(scaler).
 				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func(
+					SubResourcePatch: func(
 						_ context.Context,
 						_ client.Client,
 						_ string,
 						_ client.Object,
-						_ ...client.SubResourceUpdateOption,
+						_ client.Patch,
+						_ ...client.SubResourcePatchOption,
 					) error {
-						return fmt.Errorf("status update failure")
+						return fmt.Errorf("status patch failure")
 					},
 				}).
 				Build()
@@ -603,18 +612,19 @@ var _ = Describe("StatusHandler", func() {
 			Expect(cond.Reason).To(Equal(shared.ReasonPeriodApplied))
 		})
 
-		It("skips the status Update when nothing changed", func() {
-			var updates int
+		It("skips the status Patch when nothing changed", func() {
+			var patches int
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(scaler).
 				WithStatusSubresource(scaler).
 				WithInterceptorFuncs(interceptor.Funcs{
-					SubResourceUpdate: func(
-						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
 					) error {
-						updates++
-						return c.Status().Update(ctx, obj, opts...)
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
 					},
 				}).
 				Build()
@@ -630,10 +640,10 @@ var _ = Describe("StatusHandler", func() {
 			}
 
 			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
-			Expect(updates).To(Equal(1))
+			Expect(patches).To(Equal(1))
 
 			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
-			Expect(updates).To(Equal(1), "the second run computes the same status and must not update again")
+			Expect(patches).To(Equal(1), "the second run computes the same status and must not patch again")
 		})
 
 		It("returns nil without an error when the scaler is deleted before the status write", func() {
@@ -653,7 +663,7 @@ var _ = Describe("StatusHandler", func() {
 			stored.Generation = 4
 			scaler.Generation = 3
 
-			var gets, updates int
+			var gets, patches int
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(stored).
@@ -665,11 +675,12 @@ var _ = Describe("StatusHandler", func() {
 						gets++
 						return c.Get(ctx, key, obj, opts...)
 					},
-					SubResourceUpdate: func(
-						ctx context.Context, c client.Client, _ string, obj client.Object, opts ...client.SubResourceUpdateOption,
+					SubResourcePatch: func(
+						ctx context.Context, c client.Client, _ string, obj client.Object, patch client.Patch,
+						opts ...client.SubResourcePatchOption,
 					) error {
-						updates++
-						return c.Status().Update(ctx, obj, opts...)
+						patches++
+						return c.Status().Patch(ctx, obj, patch, opts...)
 					},
 				}).
 				Build()
@@ -686,7 +697,7 @@ var _ = Describe("StatusHandler", func() {
 			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
 
 			Expect(gets).To(Equal(1), "a stale generation must not burn the conflict retries")
-			Expect(updates).To(BeZero())
+			Expect(patches).To(BeZero())
 			Expect(reconCtx.RequeueAfter).To(Equal(shared.StaleGenerationRequeueAfter))
 
 			persisted := &kubecloudscalerv1alpha3.Gcp{}

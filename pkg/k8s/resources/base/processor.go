@@ -181,6 +181,11 @@ func (p *Processor) processResource(
 		return nil
 	}
 
+	if p.resource.DryRun {
+		p.appendSuccess(successList, resource.GetNamespace(), item.GetName())
+		return nil
+	}
+
 	_, err = p.updater.Update(ctx, resource.GetNamespace(), resource, metaV1.UpdateOptions{
 		FieldManager: utils.FieldManager,
 	})

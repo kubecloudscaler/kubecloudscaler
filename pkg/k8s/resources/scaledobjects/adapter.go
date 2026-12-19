@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rs/zerolog"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -55,7 +54,6 @@ func (s *scaledObjectItem) SetAnnotations(annotations map[string]string) {
 // scaledObjectLister implements ResourceLister for KEDA ScaledObjects.
 type scaledObjectLister struct {
 	client dynamic.NamespaceableResourceInterface
-	logger *zerolog.Logger
 }
 
 func (l *scaledObjectLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
@@ -69,13 +67,7 @@ func (l *scaledObjectLister) List(ctx context.Context, namespace string, opts me
 		item := &list.Items[i]
 		so := &ScaledObject{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, so); err != nil {
-			if l.logger != nil {
-				l.logger.Warn().Err(err).
-					Str("namespace", namespace).
-					Str("name", item.GetName()).
-					Msg("skipping ScaledObject item due to conversion failure")
-			}
-			continue
+			return nil, fmt.Errorf("convert ScaledObject %s/%s: %w", namespace, item.GetName(), err)
 		}
 		items = append(items, &scaledObjectItem{
 			ScaledObject: so,
@@ -185,7 +177,5 @@ func setMinMaxReplicas(item base.ResourceItem, minReplicas, maxReplicas *int32) 
 		return
 	}
 	s.Spec.MinReplicaCount = ptr.To(ptr.Deref(minReplicas, 0))
-	if maxReplicas != nil {
-		s.Spec.MaxReplicaCount = ptr.To(*maxReplicas)
-	}
+	s.Spec.MaxReplicaCount = maxReplicas
 }

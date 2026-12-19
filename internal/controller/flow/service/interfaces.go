@@ -47,6 +47,7 @@ type ResourceCreator interface {
 		gcpResource kubecloudscalerv1alpha3.GcpResource,
 		periodsWithDelay []types.PeriodWithDelay,
 	) error
+	DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error
 }
 
 // FlowValidator defines the interface for validating flow configurations

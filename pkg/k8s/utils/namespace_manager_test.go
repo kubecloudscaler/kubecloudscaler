@@ -65,6 +65,17 @@ var _ = Describe("NamespaceManager", func() {
 			Expect(nsList).To(Equal([]string{"namespace1", "namespace2", "namespace3"}))
 		})
 
+		It("should not mutate config.Namespaces when excluding system namespaces", func() {
+			config.Namespaces = []string{"app", "kube-system", "monitoring"}
+			original := append([]string(nil), config.Namespaces...)
+
+			nsList, err := namespaceMgr.SetNamespaceList(ctx, config)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(nsList).To(Equal([]string{"app", "monitoring"}))
+			Expect(config.Namespaces).To(Equal(original))
+		})
+
 		It("should return namespaces from cluster when no namespaces specified", func() {
 			config.Namespaces = []string{}
 			mockClient.CoreV1Func = func() utils.CoreV1Interface {

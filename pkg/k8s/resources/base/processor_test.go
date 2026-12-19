@@ -284,6 +284,40 @@ func TestProcessResources(t *testing.T) {
 			wantErr:        false,
 		},
 		{
+			name: "dry run skips update and records success",
+			resource: &utils.K8sResource{
+				NsList: []string{"default"},
+				Period: &periodPkg.Period{},
+				DryRun: true,
+			},
+			lister: &mockLister{
+				listFn: func(_ context.Context, _ string, _ metaV1.ListOptions) ([]ResourceItem, error) {
+					return []ResourceItem{newItem("dry-run", "default")}, nil
+				},
+			},
+			getter: &mockGetter{
+				getFn: func(_ context.Context, _, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+					return newItem(name, "default"), nil
+				},
+			},
+			updater: &mockUpdater{
+				updateFn: func(_ context.Context, _ string, _ ResourceItem, _ metaV1.UpdateOptions) (ResourceItem, error) {
+					t.Fatal("updater should not be called in dry-run mode")
+
+					return nil, nil
+				},
+			},
+			strategy: &mockStrategy{
+				kind: "Deployment",
+				applyScalingFn: func(_ context.Context, _ ResourceItem, _ string, _ *periodPkg.Period) (bool, error) {
+					return false, nil
+				},
+			},
+			wantSuccessLen: 1,
+			wantFailedLen:  0,
+			wantErr:        false,
+		},
+		{
 			name: "alreadyRestored true skips update and does not add to success",
 			resource: &utils.K8sResource{
 				NsList: []string{"default"},

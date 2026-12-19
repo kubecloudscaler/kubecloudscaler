@@ -303,13 +303,23 @@ var _ = Describe("AuthHandler", func() {
 			}
 		})
 
-		It("should return a critical error without invoking the factory", func() {
+		It("should return a recoverable error without invoking the factory", func() {
 			err := authHandler.Execute(reconCtx)
 
 			Expect(err).To(HaveOccurred())
-			Expect(service.IsCriticalError(err)).To(BeTrue())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 			Expect(reconCtx.Secret).To(BeNil())
 			Expect(factory.invocations).To(BeEmpty())
+		})
+
+		It("should continue the chain on delete so the finalizer can be managed", func() {
+			reconCtx.ShouldFinalize = true
+			next := &nextSpy{}
+			authHandler.SetNext(next)
+
+			Expect(authHandler.Execute(reconCtx)).To(Succeed())
+			Expect(next.called).To(BeTrue())
+			Expect(reconCtx.FailedResults).ToNot(BeEmpty())
 		})
 	})
 })

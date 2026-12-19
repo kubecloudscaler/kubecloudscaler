@@ -116,13 +116,16 @@ func (m *MockConfigProvider) GetPeriod() *periodPkg.Period {
 }
 
 // MockAnnotationManager is a mock implementation of utils.AnnotationManager
-//
-//nolint:revive // This struct intentionally duplicates the interface structure for mocking, max parameter is clearer than renaming
 type MockAnnotationManager struct {
-	AddAnnotationsFunc           func(annotations map[string]string, period *periodPkg.Period) map[string]string
-	RemoveAnnotationsFunc        func(annotations map[string]string) map[string]string
-	AddMinMaxAnnotationsFunc     func(annot map[string]string, curPeriod *periodPkg.Period, minReplicas *int32, max int32) map[string]string
-	RestoreMinMaxAnnotationsFunc func(annot map[string]string) (bool, *int32, int32, map[string]string, error)
+	AddAnnotationsFunc       func(annotations map[string]string, period *periodPkg.Period) map[string]string
+	RemoveAnnotationsFunc    func(annotations map[string]string) map[string]string
+	AddMinMaxAnnotationsFunc func(
+		annot map[string]string,
+		curPeriod *periodPkg.Period,
+		minReplicas *int32,
+		maxReplicas *int32,
+	) map[string]string
+	RestoreMinMaxAnnotationsFunc func(annot map[string]string) (bool, *int32, *int32, map[string]string, error)
 	AddBoolAnnotationsFunc       func(annot map[string]string, curPeriod *periodPkg.Period, value bool) map[string]string
 	RestoreBoolAnnotationsFunc   func(annot map[string]string) (bool, *bool, map[string]string, error)
 	AddIntAnnotationsFunc        func(annot map[string]string, curPeriod *periodPkg.Period, value *int32) map[string]string
@@ -146,26 +149,24 @@ func (m *MockAnnotationManager) RemoveAnnotations(annotations map[string]string)
 }
 
 // AddMinMaxAnnotations returns mock annotations with min/max replicas.
-//
-//nolint:gocritic,revive // Mock function signature must match interface, max parameter is clearer
 func (m *MockAnnotationManager) AddMinMaxAnnotations(
 	annot map[string]string,
 	curPeriod *periodPkg.Period,
 	minReplicas *int32,
-	max int32,
+	maxReplicas *int32,
 ) map[string]string {
 	if m.AddMinMaxAnnotationsFunc != nil {
-		return m.AddMinMaxAnnotationsFunc(annot, curPeriod, minReplicas, max)
+		return m.AddMinMaxAnnotationsFunc(annot, curPeriod, minReplicas, maxReplicas)
 	}
 	return annot
 }
 
 // RestoreMinMaxAnnotations returns mock restored min/max annotations.
-func (m *MockAnnotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, int32, map[string]string, error) {
+func (m *MockAnnotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, *int32, map[string]string, error) {
 	if m.RestoreMinMaxAnnotationsFunc != nil {
 		return m.RestoreMinMaxAnnotationsFunc(annot)
 	}
-	return true, nil, 0, annot, nil
+	return true, nil, nil, annot, nil
 }
 
 // AddBoolAnnotations returns mock annotations with boolean value information.

@@ -20,11 +20,15 @@ import (
 	"fmt"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 // validatePeriod validates a single ScalerPeriod configuration, wrapping errors with the period index.
 func validatePeriod(p common.ScalerPeriod, index int) error {
 	if err := p.Validate(); err != nil {
+		return fmt.Errorf("periods[%d]: %w", index, err)
+	}
+	if _, err := periodPkg.New(&p); err != nil {
 		return fmt.Errorf("periods[%d]: %w", index, err)
 	}
 

@@ -4,6 +4,7 @@ package vminstances
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	compute "cloud.google.com/go/compute/apiv1"
@@ -30,6 +31,12 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 	filteredInstances, err := gcpUtils.GetInstancesInZones(ctx, c.Config.Client, c.Config.ProjectID, zones, c.Config.LabelSelector)
 	if err != nil {
 		return success, failed, fmt.Errorf("failed to get instances: %w", err)
+	}
+
+	if len(c.Config.Names) > 0 {
+		filteredInstances = slices.DeleteFunc(filteredInstances, func(instance *computepb.Instance) bool {
+			return !slices.Contains(c.Config.Names, instance.GetName())
+		})
 	}
 
 	if len(filteredInstances) == 0 {
@@ -65,10 +72,14 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 			continue
 		}
 
-		// Skip instances that are in transitional states
+		// Transitional instances are not yet in the desired state. Record them as failed so a
+		// later noaction skip cannot freeze an incomplete restore.
 		if gcpUtils.IsInstanceTransitioning(instance) {
-			status.Comment = "Instance is in transitional state"
-			success = append(success, status)
+			failed = append(failed, common.ScalerStatusFailed{
+				Kind:   computeInstanceKind,
+				Name:   instance.GetName(),
+				Reason: "instance is in transitional state",
+			})
 			continue
 		}
 

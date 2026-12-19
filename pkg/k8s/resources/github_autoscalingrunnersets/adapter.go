@@ -22,13 +22,11 @@ import (
 	"math"
 
 	actionsV1alpha1 "github.com/actions/actions-runner-controller/apis/actions.github.com/v1alpha1"
-	"github.com/rs/zerolog"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/base"
 )
@@ -64,7 +62,6 @@ func (r *runnerSetItem) SetAnnotations(annotations map[string]string) {
 // runnerSetLister implements ResourceLister for autoscaling runner sets.
 type runnerSetLister struct {
 	client dynamic.NamespaceableResourceInterface
-	logger *zerolog.Logger
 }
 
 func (l *runnerSetLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
@@ -78,13 +75,7 @@ func (l *runnerSetLister) List(ctx context.Context, namespace string, opts metaV
 		item := &list.Items[i]
 		runnerSet := &actionsV1alpha1.AutoscalingRunnerSet{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, runnerSet); err != nil {
-			if l.logger != nil {
-				l.logger.Warn().Err(err).
-					Str("namespace", namespace).
-					Str("name", item.GetName()).
-					Msg("skipping ARS item due to conversion failure")
-			}
-			continue
+			return nil, fmt.Errorf("convert AutoscalingRunnerSet %s/%s: %w", namespace, item.GetName(), err)
 		}
 		items = append(items, &runnerSetItem{
 			AutoscalingRunnerSet: runnerSet,
@@ -168,7 +159,10 @@ func getMinMaxReplicas(item base.ResourceItem) (*int32, *int32) {
 		return nil, nil
 	}
 	minReplicas := intPtrToInt32Ptr(r.Spec.MinRunners)
-	maxVal := ptr.Deref(r.Spec.MaxRunners, 0)
+	if r.Spec.MaxRunners == nil {
+		return minReplicas, nil
+	}
+	maxVal := *r.Spec.MaxRunners
 	if maxVal > math.MaxInt32 {
 		maxVal = math.MaxInt32
 	} else if maxVal < math.MinInt32 {
@@ -185,9 +179,11 @@ func setMinMaxReplicas(item base.ResourceItem, minReplicas *int32, maxReplicas *
 		return
 	}
 	r.Spec.MinRunners = int32PtrToIntPtr(minReplicas)
-	if maxReplicas != nil {
-		r.Spec.MaxRunners = int32ToIntPtr(*maxReplicas)
+	if maxReplicas == nil {
+		r.Spec.MaxRunners = nil
+		return
 	}
+	r.Spec.MaxRunners = int32ToIntPtr(*maxReplicas)
 }
 
 // intPtrToInt32Ptr converts *int to *int32.

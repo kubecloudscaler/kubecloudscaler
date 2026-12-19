@@ -190,16 +190,33 @@ var _ = Describe("AuthHandler", func() {
 	})
 
 	Context("When an AuthSecret is specified but does not exist", func() {
-		It("should return a critical error without invoking the factory", func() {
+		It("should return a recoverable error without invoking the factory", func() {
 			scaler.Spec.Config.AuthSecret = ptr.To("non-existent-secret")
 			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(scaler).Build()
 
 			err := handler.Execute(reconCtx)
 
 			Expect(err).To(HaveOccurred())
-			Expect(service.IsCriticalError(err)).To(BeTrue())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 			Expect(reconCtx.Secret).To(BeNil())
 			Expect(factory.invocations).To(BeEmpty())
+		})
+
+		It("should continue the chain on delete so the finalizer can be managed", func() {
+			scaler.Spec.Config.AuthSecret = ptr.To("non-existent-secret")
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(scaler).Build()
+			reconCtx.ShouldFinalize = true
+			nextCalled := false
+			handler.SetNext(&testutil.MockHandler{
+				ExecuteFunc: func(ctx *service.ReconciliationContext) error {
+					nextCalled = true
+					return nil
+				},
+			})
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(nextCalled).To(BeTrue())
+			Expect(reconCtx.FailedResults).ToNot(BeEmpty())
 		})
 	})
 

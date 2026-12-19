@@ -42,21 +42,23 @@ type K8sSpec struct {
 	// Exclude namespaces from downscaling
 	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
 	// Force exclude system namespaces
-	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces,omitempty"`
+	// +kubebuilder:default:=true
+	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces"`
 	// Resources
 	Resources []string `json:"resources,omitempty"`
 	// Exclude resources from downscaling
 	ExcludeResources []string `json:"excludeResources,omitempty"`
 	// Labels selectors
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
-	// Deployment time annotation
+	// Deployment time annotation. Reserved; currently unused by the controller.
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
-	// Disable events
+	// Disable events. Reserved; currently unused by the controller.
 	DisableEvents bool `json:"disableEvents,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`
-	// Restore on delete
-	RestoreOnDelete bool `json:"restoreOnDelete,omitempty"`
+	// Restore resource state on CR deletion (default: true)
+	// +kubebuilder:default:=true
+	RestoreOnDelete bool `json:"restoreOnDelete"`
 }
 
 // +kubebuilder:object:root=true

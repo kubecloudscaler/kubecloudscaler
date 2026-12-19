@@ -78,6 +78,10 @@ func (s *FlowProcessorService) ProcessFlow(ctx context.Context, flow *kubeclouds
 		}
 	}
 
+	if err := s.resourceCreator.DeleteOrphanedChildren(ctx, flow); err != nil {
+		return fmt.Errorf("failed to delete orphaned children: %w", err)
+	}
+
 	s.logger.Info().
 		Str("flow", flow.Name).
 		Int("resources", len(resourceMappings)).

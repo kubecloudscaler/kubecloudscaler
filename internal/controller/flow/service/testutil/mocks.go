@@ -109,6 +109,10 @@ func (m *MockResourceCreator) CreateGcpResource(
 	return nil
 }
 
+func (m *MockResourceCreator) DeleteOrphanedChildren(_ context.Context, _ *kubecloudscalerv1alpha3.Flow) error {
+	return nil
+}
+
 // MockTimeCalculator is a mock implementation of TimeCalculator
 type MockTimeCalculator struct {
 	CalculatePeriodStartTimeFunc func(period *common.ScalerPeriod, delay time.Duration) (time.Time, error)

@@ -31,7 +31,7 @@ func (c *Cnpg) init(client dynamic.Interface) {
 // SetState sets the state of CloudNativePG Cluster resources based on the current period.
 func (c *Cnpg) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	// Create adapters
-	lister := &clusterLister{client: c.Client, logger: c.Logger}
+	lister := &clusterLister{client: c.Client}
 	getter := &clusterGetter{client: c.Client}
 	updater := &clusterUpdater{client: c.Client}
 

@@ -185,6 +185,7 @@ func TestK8sConversion_BackwardRoundTrip(t *testing.T) {
 					Resources: common.Resources{
 						Types:         []common.ResourceKind{common.ResourceDeployments, common.ResourceStatefulSets},
 						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"tier": "backend"}},
+						Names:         []string{"web", "api"},
 					},
 					Config: v1alpha3.K8sConfig{
 						Namespaces:                   []string{"app-ns"},
@@ -248,6 +249,7 @@ func TestK8sConversion_BackwardRoundTrip(t *testing.T) {
 			assert.Equal(t, tt.src.Spec.Config.RestoreOnDelete, result.Spec.Config.RestoreOnDelete)
 			assert.Equal(t, tt.src.Spec.Resources.Types, result.Spec.Resources.Types)
 			assert.Equal(t, tt.src.Spec.Resources.LabelSelector, result.Spec.Resources.LabelSelector)
+			assert.Equal(t, tt.src.Spec.Resources.Names, result.Spec.Resources.Names)
 			assert.Equal(t, tt.src.Status, result.Status)
 
 			require.Len(t, result.Spec.Periods, len(tt.src.Spec.Periods))

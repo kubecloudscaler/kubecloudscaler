@@ -71,6 +71,8 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 			Names:             scaler.Spec.Resources.Names,
 			LabelSelector:     scaler.Spec.Resources.LabelSelector,
 			DefaultPeriodType: scaler.Spec.Config.DefaultPeriodType,
+			DryRun:            scaler.Spec.DryRun,
+			WaitForOperation:  scaler.Spec.Config.WaitForOperation,
 		},
 	}
 

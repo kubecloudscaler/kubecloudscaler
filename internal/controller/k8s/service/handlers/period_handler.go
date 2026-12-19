@@ -94,6 +94,7 @@ func (h *PeriodHandler) configureResourceSettings(ctx *service.ReconciliationCon
 			ExcludeNamespaces:            ctx.Scaler.Spec.Config.ExcludeNamespaces,
 			LabelSelector:                ctx.Scaler.Spec.Resources.LabelSelector,
 			ForceExcludeSystemNamespaces: ctx.Scaler.Spec.Config.ForceExcludeSystemNamespaces,
+			DryRun:                       ctx.Scaler.Spec.DryRun,
 		},
 	}
 }

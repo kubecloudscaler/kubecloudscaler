@@ -72,9 +72,9 @@ func (nm *namespaceManager) SetNamespaceList(ctx context.Context, config *Config
 	var nsList []string
 
 	if len(config.Namespaces) > 0 {
-		nsList = config.Namespaces
+		nsList = slices.Clone(config.Namespaces)
 	} else if cached := nm.readCachedNamespaces(config.ExcludeNamespaces); cached != nil {
-		nsList = cached
+		nsList = slices.Clone(cached)
 	} else {
 		var err error
 		nsList, err = nm.refreshNamespaceCache(ctx, config.ExcludeNamespaces)
@@ -174,6 +174,7 @@ func (nm *namespaceManager) InitConfig(ctx context.Context, config *Config) (*K8
 	resource := &K8sResource{
 		Period: config.Period,
 		Names:  config.Names,
+		DryRun: config.DryRun,
 	}
 
 	nsList, listOptions, err := nm.PrepareSearch(ctx, config)

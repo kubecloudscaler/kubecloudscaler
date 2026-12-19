@@ -55,6 +55,9 @@ func (src *K8s) ConvertTo(dstRaw conversion.Hub) error {
 	// convert fields from v1alpha1 to v1alpha3
 	dst.Spec.Resources.Types = stringsToResourceKinds(src.Spec.Resources)
 	dst.Spec.Resources.LabelSelector = src.Spec.LabelSelector
+	if v := getConversionAnnotation(&dst.ObjectMeta, annotationResourceNames); v != "" {
+		dst.Spec.Resources.Names = decodeStringSlice(v)
+	}
 
 	// Preserve v1alpha1-only fields in annotations for round-trip safety
 	setConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources,
@@ -95,6 +98,8 @@ func (dst *K8s) ConvertFrom(srcRaw conversion.Hub) error {
 	// convert fields from v1alpha3 to v1alpha1
 	dst.Spec.Resources = resourceKindsToStrings(src.Spec.Resources.Types)
 	dst.Spec.LabelSelector = src.Spec.Resources.LabelSelector
+	setConversionAnnotation(&dst.ObjectMeta, annotationResourceNames,
+		encodeStringSlice(src.Spec.Resources.Names))
 
 	// Restore v1alpha1-only fields from annotations (round-trip preservation)
 	if v := getConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources); v != "" {

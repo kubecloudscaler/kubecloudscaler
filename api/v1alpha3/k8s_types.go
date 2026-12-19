@@ -48,9 +48,9 @@ type K8sConfig struct {
 	// Force exclude system namespaces
 	// +kubebuilder:default:=true
 	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces"`
-	// Deployment time annotation
+	// Deployment time annotation. Reserved; currently unused by the controller.
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
-	// Disable events
+	// Disable events. Reserved; currently unused by the controller.
 	DisableEvents bool `json:"disableEvents,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`

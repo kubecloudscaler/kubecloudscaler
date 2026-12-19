@@ -58,7 +58,7 @@ _Appears in:_
 | `endTime` _string_ |   |   | Pattern: `^([0-1]?[0-9]\|2[0-3]):[0-5][0-9]$` |
 | `timezone` _string_ |   |   |   |
 | `once` _boolean_ | Run once at StartTime |   |   |
-| `gracePeriod` _string_ |   |   | Pattern: `^\d*s$` |
+| `gracePeriod` _string_ | GracePeriod is parsed but not applied by the controller. |   | Pattern: `^\d*s$` |
 | `reverse` _boolean_ | Reverse the period |   |   |
 
 
@@ -76,7 +76,7 @@ _Appears in:_
 | `endTime` _string_ |   |   | Pattern: `^\d\{4\}-(0?[1-9]\|1[0,1,2])-(0?[1-9]\|[12][0-9]\|3[01])` |
 | `timezone` _string_ |   |   |   |
 | `once` _boolean_ | Run once at StartTime |   |   |
-| `gracePeriod` _string_ | Grace period in seconds for deployments before scaling down |   | Pattern: `^\d*s$` |
+| `gracePeriod` _string_ | Grace period in seconds for deployments before scaling down. Parsed but not applied by the controller. |   | Pattern: `^\d*s$` |
 | `reverse` _boolean_ | Reverse the period |   |   |
 
 
@@ -423,8 +423,8 @@ _Appears in:_
 | `namespaces` _string array_ | Namespaces |   |   |
 | `excludeNamespaces` _string array_ | Exclude namespaces from downscaling; will be ignored if `Namespaces` is set |   |   |
 | `forceExcludeSystemNamespaces` _boolean_ | Force exclude system namespaces | true |   |
-| `deploymentTimeAnnotation` _string_ | Deployment time annotation |   |   |
-| `disableEvents` _boolean_ | Disable events |   |   |
+| `deploymentTimeAnnotation` _string_ | Deployment time annotation. Reserved; currently unused by the controller. |   |   |
+| `disableEvents` _boolean_ | Disable events. Reserved; currently unused by the controller. |   |   |
 | `authSecret` _string_ | AuthSecret name |   |   |
 | `restoreOnDelete` _boolean_ | Restore resource state on CR deletion (default: true) | true |   |
 

@@ -31,7 +31,7 @@ func (s *ScaledObjects) init(client dynamic.Interface) {
 // SetState sets the state of KEDA ScaledObject resources based on the current period.
 func (s *ScaledObjects) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	// Create adapters
-	lister := &scaledObjectLister{client: s.Client, logger: s.Logger}
+	lister := &scaledObjectLister{client: s.Client}
 	getter := &scaledObjectGetter{client: s.Client}
 	updater := &scaledObjectUpdater{client: s.Client}
 

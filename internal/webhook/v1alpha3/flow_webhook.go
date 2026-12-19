@@ -28,6 +28,7 @@ import (
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalercloudv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
+	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 )
 
 // log is for logging in this package.
@@ -107,6 +108,21 @@ func (v *FlowCustomValidator) validateFlow(flow *kubecloudscalercloudv1alpha3.Fl
 	// Validate flow timings
 	if err := v.validateFlowTimings(flow); err != nil {
 		return fmt.Errorf("timing validation failed: %w", err)
+	}
+
+	for i, p := range flow.Spec.Periods {
+		if err := validatePeriod(p, i); err != nil {
+			return err
+		}
+	}
+
+	for i, res := range flow.Spec.Resources.Gcp {
+		if res.Config.ProjectID == "" {
+			return fmt.Errorf("resources.gcp[%d].config.projectId is required", i)
+		}
+		if err := gcpUtils.ValidateLabelSelector(res.Resources.LabelSelector); err != nil {
+			return fmt.Errorf("resources.gcp[%d].resources.labelSelector: %w", i, err)
+		}
 	}
 
 	return nil

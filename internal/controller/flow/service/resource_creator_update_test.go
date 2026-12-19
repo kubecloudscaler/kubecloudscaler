@@ -190,4 +190,40 @@ var _ = Describe("ResourceCreatorService", func() {
 			})
 		})
 	})
+
+	Describe("DeleteOrphanedChildren", func() {
+		It("deletes owned children whose resource label is no longer in the flow", func() {
+			flow := &kubecloudscalerv1alpha3.Flow{
+				ObjectMeta: metav1.ObjectMeta{Name: "flow-a", UID: "uid-flow-a"},
+				Spec: kubecloudscalerv1alpha3.FlowSpec{
+					Resources: kubecloudscalerv1alpha3.Resources{
+						K8s: []kubecloudscalerv1alpha3.K8sResource{{Name: "keep"}},
+					},
+				},
+			}
+			keep := &kubecloudscalerv1alpha3.K8s{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "flow-a-keep",
+					Labels: map[string]string{"flow": "flow-a", "resource": "keep"},
+				},
+			}
+			orphan := &kubecloudscalerv1alpha3.K8s{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "flow-a-gone",
+					Labels: map[string]string{"flow": "flow-a", "resource": "gone"},
+				},
+			}
+			Expect(k8sClient.Create(context.Background(), keep)).To(Succeed())
+			Expect(k8sClient.Create(context.Background(), orphan)).To(Succeed())
+
+			Expect(svc.DeleteOrphanedChildren(context.Background(), flow)).To(Succeed())
+
+			Expect(k8sClient.Get(context.Background(), types.NamespacedName{Name: "flow-a-keep"}, &kubecloudscalerv1alpha3.K8s{})).To(Succeed())
+			Expect(k8sClient.Get(
+				context.Background(),
+				types.NamespacedName{Name: "flow-a-gone"},
+				&kubecloudscalerv1alpha3.K8s{},
+			)).ToNot(Succeed())
+		})
+	})
 })

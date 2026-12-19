@@ -43,7 +43,8 @@ spec:
                 description: AuthSecret name
                 type: string
               deploymentTimeAnnotation:
-                description: Deployment time annotation
+                description: Deployment time annotation. Reserved; currently unused
+                  by the controller.
                 type: string
               dryRun:
                 description: dry-run mode
@@ -130,8 +131,9 @@ spec:
                                 ([0-1]?[0-9]|2[0-3]):[0-5]?[0-9]:[0-5]?[0-9]$
                               type: string
                             gracePeriod:
-                              description: Grace period in seconds for deployments
-                                before scaling down
+                              description: |-
+                                Grace period in seconds for deployments before scaling down.
+                                Parsed but not applied by the controller.
                               pattern: ^\d*s$
                               type: string
                             once:
@@ -164,6 +166,8 @@ spec:
                               pattern: ^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$
                               type: string
                             gracePeriod:
+                              description: GracePeriod is parsed but not applied by
+                                the controller.
                               pattern: ^\d*s$
                               type: string
                             once:
@@ -208,13 +212,15 @@ spec:
                   type: string
                 type: array
               restoreOnDelete:
-                description: Restore on delete
+                default: true
+                description: 'Restore resource state on CR deletion (default: true)'
                 type: boolean
               waitForOperation:
                 description: Wait for operation to complete
                 type: boolean
             required:
             - periods
+            - restoreOnDelete
             type: object
           status:
             description: ScalerStatus defines the observed state of Scaler.
@@ -333,8 +339,9 @@ spec:
                               ([0-1]?[0-9]|2[0-3]):[0-5]?[0-9]:[0-5]?[0-9]$
                             type: string
                           gracePeriod:
-                            description: Grace period in seconds for deployments before
-                              scaling down
+                            description: |-
+                              Grace period in seconds for deployments before scaling down.
+                              Parsed but not applied by the controller.
                             pattern: ^\d*s$
                             type: string
                           once:
@@ -367,6 +374,8 @@ spec:
                             pattern: ^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$
                             type: string
                           gracePeriod:
+                            description: GracePeriod is parsed but not applied by
+                              the controller.
                             pattern: ^\d*s$
                             type: string
                           once:
@@ -497,8 +506,9 @@ spec:
                                 ([0-1]?[0-9]|2[0-3]):[0-5]?[0-9]:[0-5]?[0-9]$
                               type: string
                             gracePeriod:
-                              description: Grace period in seconds for deployments
-                                before scaling down
+                              description: |-
+                                Grace period in seconds for deployments before scaling down.
+                                Parsed but not applied by the controller.
                               pattern: ^\d*s$
                               type: string
                             once:
@@ -531,6 +541,8 @@ spec:
                               pattern: ^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$
                               type: string
                             gracePeriod:
+                              description: GracePeriod is parsed but not applied by
+                                the controller.
                               pattern: ^\d*s$
                               type: string
                             once:
@@ -762,8 +774,9 @@ spec:
                               ([0-1]?[0-9]|2[0-3]):[0-5]?[0-9]:[0-5]?[0-9]$
                             type: string
                           gracePeriod:
-                            description: Grace period in seconds for deployments before
-                              scaling down
+                            description: |-
+                              Grace period in seconds for deployments before scaling down.
+                              Parsed but not applied by the controller.
                             pattern: ^\d*s$
                             type: string
                           once:
@@ -796,6 +809,8 @@ spec:
                             pattern: ^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$
                             type: string
                           gracePeriod:
+                            description: GracePeriod is parsed but not applied by
+                              the controller.
                             pattern: ^\d*s$
                             type: string
                           once:
@@ -963,8 +978,9 @@ spec:
                                 ([0-1]?[0-9]|2[0-3]):[0-5]?[0-9]:[0-5]?[0-9]$
                               type: string
                             gracePeriod:
-                              description: Grace period in seconds for deployments
-                                before scaling down
+                              description: |-
+                                Grace period in seconds for deployments before scaling down.
+                                Parsed but not applied by the controller.
                               pattern: ^\d*s$
                               type: string
                             once:
@@ -997,6 +1013,8 @@ spec:
                               pattern: ^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$
                               type: string
                             gracePeriod:
+                              description: GracePeriod is parsed but not applied by
+                                the controller.
                               pattern: ^\d*s$
                               type: string
                             once:
@@ -1212,8 +1230,9 @@ spec:
                               ([0-1]?[0-9]|2[0-3]):[0-5]?[0-9]:[0-5]?[0-9]$
                             type: string
                           gracePeriod:
-                            description: Grace period in seconds for deployments before
-                              scaling down
+                            description: |-
+                              Grace period in seconds for deployments before scaling down.
+                              Parsed but not applied by the controller.
                             pattern: ^\d*s$
                             type: string
                           once:
@@ -1246,6 +1265,8 @@ spec:
                             pattern: ^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$
                             type: string
                           gracePeriod:
+                            description: GracePeriod is parsed but not applied by
+                              the controller.
                             pattern: ^\d*s$
                             type: string
                           once:

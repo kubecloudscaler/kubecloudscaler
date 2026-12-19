@@ -158,7 +158,7 @@ func (s *MinMaxReplicasStrategy) ApplyScaling(
 			resource.GetAnnotations(),
 			period,
 			minReplicas,
-			ptr.Deref(maxReplicas, 0),
+			maxReplicas,
 		))
 		s.setMinMaxReplicas(resource, ptr.To(period.MinReplicas), ptr.To(period.MaxReplicas))
 
@@ -172,7 +172,7 @@ func (s *MinMaxReplicasStrategy) ApplyScaling(
 			return true, nil
 		}
 
-		s.setMinMaxReplicas(resource, minReplicas, ptr.To(maxReplicas))
+		s.setMinMaxReplicas(resource, minReplicas, maxReplicas)
 		resource.SetAnnotations(annotations)
 	}
 
@@ -327,7 +327,7 @@ func (s *KedaPauseStrategy) applyKedaPause(resource ResourceItem, period *period
 		resource.GetAnnotations(),
 		period,
 		minReplicas,
-		ptr.Deref(maxReplicas, 0),
+		maxReplicas,
 	))
 
 	annotations := resource.GetAnnotations()
@@ -347,7 +347,7 @@ func (s *KedaPauseStrategy) applyMinMaxScaling(resource ResourceItem, period *pe
 		resource.GetAnnotations(),
 		period,
 		minReplicas,
-		ptr.Deref(maxReplicas, 0),
+		maxReplicas,
 	)
 	delete(annotations, KedaPausedAnnotation)
 	delete(annotations, KedaPausedReplicasAnnotation)
@@ -372,7 +372,7 @@ func (s *KedaPauseStrategy) restore(resource ResourceItem) (bool, error) {
 	delete(annotations, KedaPausedAnnotation)
 	delete(annotations, KedaPausedReplicasAnnotation)
 
-	s.setMinMaxReplicas(resource, minReplicas, ptr.To(maxReplicas))
+	s.setMinMaxReplicas(resource, minReplicas, maxReplicas)
 	resource.SetAnnotations(annotations)
 
 	return false, nil

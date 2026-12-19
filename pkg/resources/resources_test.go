@@ -62,6 +62,7 @@ func TestNewResource_K8sResourcesWithNilK8sConfig(t *testing.T) {
 		"cnpg-clusters",
 		"altinity-clickhouse-installations",
 		"altinity-clickhouse-keeper-installations",
+		"hpa",
 	}
 
 	for _, resourceName := range k8sResources {

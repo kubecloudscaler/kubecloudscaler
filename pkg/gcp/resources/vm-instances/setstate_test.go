@@ -82,4 +82,40 @@ var _ = Describe("VMInstances.SetState", func() {
 		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/mig-vm/stop")).To(BeEmpty())
 		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/standalone-vm/stop")).To(HaveLen(1))
 	})
+
+	It("scales only instances listed in Config.Names", func() {
+		fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+			instance("keep-vm", ""),
+			instance("skip-vm", ""),
+		}})
+		fake.Handle(http.MethodPost, zonePath+"/instances/keep-vm/stop", &computepb.Operation{Name: ptr.To("op-keep")})
+		fake.Handle(http.MethodPost, zonePath+"/instances/skip-vm/stop", &computepb.Operation{Name: ptr.To("op-skip")})
+		cfg.Names = []string{"keep-vm"}
+
+		vm, err := New(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+
+		success, failed, err := vm.SetState(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failed).To(BeEmpty())
+		Expect(success).To(HaveLen(1))
+		Expect(success[0].Name).To(Equal("keep-vm"))
+		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/keep-vm/stop")).To(HaveLen(1))
+		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/skip-vm/stop")).To(BeEmpty())
+	})
+
+	It("records transitioning instances as failed so restore is retried", func() {
+		stopping := instance("stopping-vm", "")
+		stopping.Status = ptr.To(utils.InstanceStopping)
+		fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{stopping}})
+
+		vm, err := New(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+
+		success, failed, err := vm.SetState(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(success).To(BeEmpty())
+		Expect(failed).To(HaveLen(1))
+		Expect(failed[0].Name).To(Equal("stopping-vm"))
+	})
 })

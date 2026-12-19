@@ -46,12 +46,13 @@ type GcpSpec struct {
 	ExcludeResources []string `json:"excludeResources,omitempty"`
 	// Labels selectors
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
-	// Deployment time annotation
+	// Deployment time annotation. Reserved; currently unused by the controller.
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`
-	// Restore on delete
-	RestoreOnDelete bool `json:"restoreOnDelete,omitempty"`
+	// Restore resource state on CR deletion (default: true)
+	// +kubebuilder:default:=true
+	RestoreOnDelete bool `json:"restoreOnDelete"`
 	// Wait for operation to complete
 	WaitForOperation bool `json:"waitForOperation,omitempty"`
 }

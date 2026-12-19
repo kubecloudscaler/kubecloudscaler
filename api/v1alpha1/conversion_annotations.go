@@ -31,6 +31,7 @@ import (
 const (
 	annotationPrefix                      = "kubecloudscaler.cloud/conversion-v1alpha1-"
 	annotationExcludeResources            = annotationPrefix + "excludeResources"
+	annotationResourceNames               = annotationPrefix + "resourceNames"
 	annotationGCPDeploymentTimeAnnotation = annotationPrefix + "gcp-deploymentTimeAnnotation"
 	annotationGCPDefaultPeriodType        = annotationPrefix + "gcp-defaultPeriodType"
 )

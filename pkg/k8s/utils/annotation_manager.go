@@ -67,13 +67,11 @@ func (am *annotationManager) RemoveAnnotations(annotations map[string]string) ma
 }
 
 // AddMinMaxAnnotations adds annotations for minimum and maximum replicas.
-//
-//nolint:revive,gocritic // maxReplicas parameter name is clearer than renaming to avoid builtin 'max'
 func (am *annotationManager) AddMinMaxAnnotations(
 	annot map[string]string,
 	curPeriod *periodPkg.Period,
 	minReplicas *int32,
-	max int32,
+	maxReplicas *int32,
 ) map[string]string {
 	annotations := am.AddAnnotations(annot, curPeriod)
 
@@ -83,8 +81,8 @@ func (am *annotationManager) AddMinMaxAnnotations(
 	}
 
 	_, isExists = annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue]
-	if !isExists {
-		annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue] = fmt.Sprintf("%d", max)
+	if !isExists && maxReplicas != nil {
+		annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue] = strconv.FormatInt(int64(*maxReplicas), 10)
 	}
 
 	return annotations
@@ -93,10 +91,10 @@ func (am *annotationManager) AddMinMaxAnnotations(
 // RestoreMinMaxAnnotations restores min/max values from annotations
 //
 
-func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, int32, map[string]string, error) {
+func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, *int32, map[string]string, error) {
 	var (
 		minAsInt      int
-		maxAsInt      int
+		maxReplicas   *int32
 		err           error
 		isMinRestored bool
 		isMaxRestored bool
@@ -106,7 +104,7 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 	if isExists {
 		minAsInt, err = strconv.Atoi(rep)
 		if err != nil {
-			return false, nil, 0, annot, fmt.Errorf("error parsing min value: %w", err)
+			return false, nil, nil, annot, fmt.Errorf("error parsing min value: %w", err)
 		}
 	} else {
 		isMinRestored = true
@@ -114,10 +112,12 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 
 	rep, isExists = annot[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue]
 	if isExists {
-		maxAsInt, err = strconv.Atoi(rep)
-		if err != nil {
-			return false, nil, 0, annot, fmt.Errorf("error parsing max value: %w", err)
+		maxAsInt, parseErr := strconv.Atoi(rep)
+		if parseErr != nil {
+			return false, nil, nil, annot, fmt.Errorf("error parsing max value: %w", parseErr)
 		}
+		//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
+		maxReplicas = ptr.To(int32(maxAsInt))
 	} else {
 		isMaxRestored = true
 	}
@@ -126,7 +126,7 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 	annot = am.RemoveAnnotations(annot)
 
 	//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
-	return isRestored, ptr.To(int32(minAsInt)), int32(maxAsInt), annot, nil
+	return isRestored, ptr.To(int32(minAsInt)), maxReplicas, annot, nil
 }
 
 // AddBoolAnnotations adds bool annotation with original value

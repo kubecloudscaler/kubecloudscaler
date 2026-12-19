@@ -64,6 +64,7 @@ type RecurringPeriod struct {
 	// Run once at StartTime
 	Once *bool `json:"once,omitempty"`
 	// +kubebuilder:validation:Pattern=`^\d*s$`
+	// GracePeriod is parsed but not applied by the controller.
 	GracePeriod *string `json:"gracePeriod,omitempty"`
 	// Reverse the period
 	Reverse *bool `json:"reverse,omitempty"`
@@ -78,7 +79,8 @@ type FixedPeriod struct {
 	Timezone *string `json:"timezone,omitempty"`
 	// Run once at StartTime
 	Once *bool `json:"once,omitempty"`
-	// Grace period in seconds for deployments before scaling down
+	// Grace period in seconds for deployments before scaling down.
+	// Parsed but not applied by the controller.
 	// +kubebuilder:validation:Pattern=`^\d*s$`
 	GracePeriod *string `json:"gracePeriod,omitempty"`
 	// Reverse the period
