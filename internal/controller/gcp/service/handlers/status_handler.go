@@ -18,6 +18,7 @@ package handlers
 
 import (
 	"fmt"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
@@ -36,6 +37,8 @@ import (
 //
 // Responsibilities:
 //   - Handle finalizer cleanup if deletion is in progress
+//   - Keep the finalizer, with the failures in status, while a restoreOnDelete restore fails
+//     within RestoreOnDeleteTimeout
 //   - Update scaler status with scaling results
 //   - Persist status changes to Kubernetes
 //   - Set requeue behavior for next reconciliation cycle
@@ -43,6 +46,7 @@ import (
 // Error Handling:
 //   - Status update failures: Recoverable error (allows retry)
 //   - Finalizer removal failures: Recoverable error (allows retry)
+//   - Status update failures while holding the finalizer: Recoverable error (allows retry)
 type StatusHandler struct {
 	next service.Handler
 }
@@ -58,8 +62,14 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	scaler := ctx.Scaler
 
 	if ctx.ShouldFinalize {
-		if utils.HoldFinalizerForRestore(scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, scaler.DeletionTimestamp) {
+		if utils.HoldFinalizerForRestore(scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, scaler.DeletionTimestamp, time.Now()) {
 			return h.holdFinalizer(ctx)
+		}
+		if scaler.Spec.Config.RestoreOnDelete && len(ctx.FailedResults) > 0 {
+			ctx.Logger.Error().
+				Interface("failed", ctx.FailedResults).
+				Time("deadline", utils.RestoreOnDeleteDeadline(scaler.DeletionTimestamp)).
+				Msg("restore on delete gave up, resources left unrestored")
 		}
 		ctx.Logger.Info().Str("name", scaler.Name).Msg("removing finalizer")
 		if err := patchRemoveFinalizer(ctx); err != nil {
@@ -114,6 +124,7 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
 		if apierrors.IsNotFound(err) {
+			ctx.Logger.Debug().Msg("scaler gone while holding finalizer, nothing to retry")
 			return nil
 		}
 		ctx.Logger.Error().Err(err).Msg("unable to update scaler status")

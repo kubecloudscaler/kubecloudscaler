@@ -338,7 +338,7 @@ spec:
 
 ### Rollback
 
-- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) restores every object it changed. While the restore fails, the scaler CR keeps its finalizer and retries every minute, for at most 10 minutes after the deletion, with the failures in `status.currentPeriod.failed`; past that bound it is deleted anyway: after deleting it, run the leftover listing below, which must return nothing.
+- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) restores every object it changed. While the restore fails, the scaler CR keeps its finalizer and retries every minute until 10 minutes after the deletion, with the failures in `status.currentPeriod.failed`; at the next reconcile past that deadline it is deleted anyway, and the controller logs an error listing the objects left unrestored: after deleting it, run the leftover listing below, which must return nothing.
 - **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
 - **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:
 
@@ -593,7 +593,7 @@ status:
 ```
 
 Outside every period, a run that leaves `failed` entries is retried at every reconcile (every minute) until the restore succeeds.
-With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute, for at most 10 minutes after the deletion; `comments` then reads `restore on delete failed, retrying until <deadline>`.
+With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute until 10 minutes after the deletion, then is deleted at the next reconcile. Meanwhile `comments` reads `restore on delete failed, retrying until <deadline>`, the deadline in RFC 3339 UTC, and the controller logs an error listing the objects it left unrestored when it gives up.
 
 ## Best Practices
 

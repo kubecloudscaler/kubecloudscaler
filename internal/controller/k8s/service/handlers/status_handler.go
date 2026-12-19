@@ -17,6 +17,9 @@ limitations under the License.
 package handlers
 
 import (
+	"fmt"
+	"time"
+
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
@@ -26,6 +29,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 )
 
@@ -50,8 +54,14 @@ func NewStatusHandler() service.Handler {
 func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	// Handle finalizer cleanup if the object is being deleted
 	if ctx.ShouldFinalize {
-		if utils.HoldFinalizerForRestore(ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp) {
+		if utils.HoldFinalizerForRestore(ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp, time.Now()) {
 			return h.holdFinalizer(ctx)
+		}
+		if ctx.Scaler.Spec.Config.RestoreOnDelete && len(ctx.FailedResults) > 0 {
+			ctx.Logger.Error().
+				Interface("failed", ctx.FailedResults).
+				Time("deadline", utils.RestoreOnDeleteDeadline(ctx.Scaler.DeletionTimestamp)).
+				Msg("restore on delete gave up, resources left unrestored")
 		}
 		ctx.Logger.Info().Str("name", ctx.Scaler.Name).Msg("removing finalizer")
 		if err := patchRemoveFinalizer(ctx); err != nil {
@@ -119,11 +129,12 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 		Msg("restore on delete failed, keeping finalizer to retry")
 	if err := persistStatus(ctx, utils.RestoreOnDeleteComment(deadline)); err != nil {
 		if apierrors.IsNotFound(err) {
+			ctx.Logger.Debug().Msg("scaler gone while holding finalizer, nothing to retry")
 			return nil
 		}
 		ctx.Logger.Error().Err(err).Msg("unable to update scaler status")
-		ctx.RequeueAfter = utils.ReconcileErrorDuration
-		return service.NewRecoverableError(err)
+		ctx.RequeueAfter = shared.TransientRequeueAfter
+		return service.NewRecoverableError(fmt.Errorf("update scaler status: %w", err))
 	}
 	if ctx.RequeueAfter == 0 {
 		ctx.RequeueAfter = utils.ReconcileSuccessDuration

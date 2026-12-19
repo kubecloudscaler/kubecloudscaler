@@ -41,7 +41,8 @@ const (
 //   - Validate period configuration
 //   - Determine current active period
 //   - Configure resource management settings
-//   - Handle "no action" periods (skip remaining handlers)
+//   - Skip remaining handlers on a steady "noaction" period, unless finalizing or the previous
+//     run left failures
 //   - Handle run-once periods (requeue until period ends)
 //
 // Error Handling:

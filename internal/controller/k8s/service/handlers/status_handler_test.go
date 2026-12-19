@@ -39,6 +39,7 @@ import (
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/handlers"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 )
 
@@ -178,6 +179,47 @@ var _ = Describe("StatusHandler", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("keeps the finalizer and returns a recoverable error when the status write fails", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						_ context.Context,
+						_ client.Client,
+						_ string,
+						_ client.Object,
+						_ client.Patch,
+						_ ...client.SubResourcePatchOption,
+					) error {
+						return fmt.Errorf("status patch failure")
+					},
+				}).
+				Build()
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.TransientRequeueAfter))
+			latest := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(latest, handlers.ScalerFinalizer)).To(BeTrue())
+		})
+
+		It("returns nil without requeue when the scaler is gone", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+			reconCtx.RequeueAfter = 0
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.RequeueAfter).To(BeZero())
 		})
 	})
 

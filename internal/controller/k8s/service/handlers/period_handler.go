@@ -178,8 +178,8 @@ func patchStatusComments(ctx *service.ReconciliationContext, comments *string) e
 
 // shouldSkipNoaction returns true when we can safely skip the rest of the chain
 // because the period is still "noaction" (steady state) and the previous run restored
-// every resource. During deletion this must always return false so that StatusHandler
-// can remove the finalizer.
+// every resource. During deletion this must always return false so that the scaling handler
+// restores and StatusHandler can hold or remove the finalizer.
 // Comparison is on Type rather than Name so a user-defined period literally named
 // "noaction" is not mistaken for the system fallback.
 func (h *PeriodHandler) shouldSkipNoaction(ctx *service.ReconciliationContext, prevPeriodType string, prevFailed bool) bool {

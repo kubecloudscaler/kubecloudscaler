@@ -37,8 +37,11 @@ func TestHoldFinalizerForRestore(t *testing.T) {
 	t.Parallel()
 
 	failed := []common.ScalerStatusFailed{{Kind: "deployments", Name: "app", Reason: "conflict"}}
-	now := metav1.Now()
-	expired := metav1.NewTime(time.Now().Add(-RestoreOnDeleteTimeout - time.Minute))
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	deletedNow := metav1.NewTime(now)
+	expired := metav1.NewTime(now.Add(-RestoreOnDeleteTimeout - time.Minute))
+	justBeforeDeadline := metav1.NewTime(now.Add(-RestoreOnDeleteTimeout + time.Second))
+	atDeadline := metav1.NewTime(now.Add(-RestoreOnDeleteTimeout))
 
 	tests := []struct {
 		name            string
@@ -51,21 +54,21 @@ func TestHoldFinalizerForRestore(t *testing.T) {
 			name:            "restore failed within the bound",
 			restoreOnDelete: true,
 			failed:          failed,
-			deletedAt:       &now,
+			deletedAt:       &deletedNow,
 			want:            true,
 		},
 		{
 			name:            "restore succeeded",
 			restoreOnDelete: true,
 			failed:          nil,
-			deletedAt:       &now,
+			deletedAt:       &deletedNow,
 			want:            false,
 		},
 		{
 			name:            "restoreOnDelete disabled",
 			restoreOnDelete: false,
 			failed:          failed,
-			deletedAt:       &now,
+			deletedAt:       &deletedNow,
 			want:            false,
 		},
 		{
@@ -73,6 +76,20 @@ func TestHoldFinalizerForRestore(t *testing.T) {
 			restoreOnDelete: true,
 			failed:          failed,
 			deletedAt:       &expired,
+			want:            false,
+		},
+		{
+			name:            "one second before the deadline",
+			restoreOnDelete: true,
+			failed:          failed,
+			deletedAt:       &justBeforeDeadline,
+			want:            true,
+		},
+		{
+			name:            "exactly at the deadline",
+			restoreOnDelete: true,
+			failed:          failed,
+			deletedAt:       &atDeadline,
 			want:            false,
 		},
 		{
@@ -87,7 +104,24 @@ func TestHoldFinalizerForRestore(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, HoldFinalizerForRestore(tt.restoreOnDelete, tt.failed, tt.deletedAt))
+			assert.Equal(t, tt.want, HoldFinalizerForRestore(tt.restoreOnDelete, tt.failed, tt.deletedAt, now))
 		})
 	}
+}
+
+func TestRestoreOnDeleteDeadline(t *testing.T) {
+	t.Parallel()
+
+	deletedAt := metav1.NewTime(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
+
+	assert.Equal(t, deletedAt.Add(RestoreOnDeleteTimeout), RestoreOnDeleteDeadline(&deletedAt))
+	assert.True(t, RestoreOnDeleteDeadline(nil).IsZero())
+}
+
+func TestRestoreOnDeleteComment(t *testing.T) {
+	t.Parallel()
+
+	deadline := time.Date(2026, 12, 19, 11, 10, 0, 0, time.FixedZone("CET", 3600))
+
+	assert.Equal(t, "restore on delete failed, retrying until 2026-12-19T10:10:00Z", RestoreOnDeleteComment(deadline))
 }

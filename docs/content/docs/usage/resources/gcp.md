@@ -369,7 +369,7 @@ status:
 ```
 
 Outside every period, a run that leaves `failed` entries is retried at every reconcile (every minute) until the restore succeeds.
-With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute, for at most 10 minutes after the deletion; `comments` then reads `restore on delete failed, retrying until <deadline>`.
+With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute until 10 minutes after the deletion, then is deleted at the next reconcile. Meanwhile `comments` reads `restore on delete failed, retrying until <deadline>`, the deadline in RFC 3339 UTC, and the controller logs an error listing the objects it left unrestored when it gives up.
 
 ## Best Practices
 

@@ -190,11 +190,14 @@ var _ = Describe("PeriodHandler", func() {
 			scaler.Status.CurrentPeriod.Failed = []common.ScalerStatusFailed{
 				{Kind: "vm-instances", Name: "vm-1", Reason: "operation failed"},
 			}
+			next := &nextSpy{}
+			periodHandler.SetNext(next)
 
 			err := periodHandler.Execute(reconCtx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
+			Expect(next.called).To(BeTrue())
 		})
 	})
 
@@ -238,3 +241,15 @@ var _ = Describe("PeriodHandler", func() {
 		})
 	})
 })
+
+// nextSpy records whether the handler chain reached it.
+type nextSpy struct {
+	called bool
+}
+
+func (n *nextSpy) Execute(_ *service.ReconciliationContext) error {
+	n.called = true
+	return nil
+}
+
+func (n *nextSpy) SetNext(_ service.Handler) {}

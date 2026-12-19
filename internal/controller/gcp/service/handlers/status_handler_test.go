@@ -374,6 +374,41 @@ var _ = Describe("StatusHandler", func() {
 			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
 			Expect(slices.Contains(reconCtx.Scaler.GetFinalizers(), handlers.ScalerFinalizer)).To(BeFalse())
 		})
+
+		It("keeps the finalizer and returns a recoverable error when the status write fails", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(
+						_ context.Context,
+						_ client.Client,
+						_ string,
+						_ client.Object,
+						_ ...client.SubResourceUpdateOption,
+					) error {
+						return fmt.Errorf("status update failure")
+					},
+				}).
+				Build()
+
+			err := statusHandler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(Equal(5 * time.Second))
+			Expect(finalizerOnServer()).To(BeTrue())
+		})
+
+		It("returns nil without requeue when the scaler is gone", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.RequeueAfter).To(BeZero())
+		})
 	})
 
 	Context("When the scaler is deleted between Fetch and the finalizer-remove Patch", func() {
