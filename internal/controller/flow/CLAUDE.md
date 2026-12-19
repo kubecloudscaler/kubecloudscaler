@@ -17,13 +17,19 @@ FetchHandler -> FinalizerHandler -> ProcessingHandler -> StatusHandler
   Fetch and Patch); on success `ctx.Flow` is refreshed so later handlers see the current
   ResourceVersion.
 - **ProcessingHandler** - Delegates to the `FlowProcessor` service. Always populates
-  `ctx.Condition` (success or failure); populates `ctx.ProcessingError` only on failure.
-  Never short-circuits so StatusHandler can still persist the outcome. The controller then
-  classifies `ctx.ProcessingError` as CriticalError (ValidationError) or RecoverableError
-  independently of the chain's returned error — StatusHandler failing to persist must not
-  downgrade a ValidationError to a hot-requeuing RecoverableError.
-- **StatusHandler** - Writes the condition from `ctx.Condition` (falls back to a default
-  success when the chain ended before ProcessingHandler). Arms the success requeue
+  `ctx.Condition` for its own observability/tests (success or failure); populates
+  `ctx.ProcessingError` only on failure. Never short-circuits so StatusHandler can still
+  run. The controller then classifies `ctx.ProcessingError` as CriticalError
+  (ValidationError) or RecoverableError independently of the chain's returned error —
+  StatusHandler failing to persist must not downgrade a ValidationError to a hot-requeuing
+  RecoverableError.
+- **StatusHandler** - Lists the K8s/Gcp children this Flow owns and builds
+  `status.resources` from each child's labels (`flow`, `resource`), current period, and
+  `Ready` condition. Evaluates `status.currentPeriod` as the parent window
+  (`spec.periods`, without any per-resource delay). Rolls `ctx.ProcessingError` and the
+  children into the `Ready` condition via `service.RollupFlowReady` (reasons: `Reconciled`,
+  `ChildrenNotReady`, `ChildScalingFailed`, `InvalidFlow` — not `ctx.Condition`, which it no
+  longer reads) and persists the result through `StatusUpdater`. Arms the success requeue
   (`ReconcileSuccessDuration`) only when processing actually succeeded; transient
   processing failures fall through to the controller's `ReconcileErrorDuration` default.
 
@@ -37,7 +43,10 @@ Injected services:
   collision-safe names via `childResourceName`
 - **ResourceMapper** - Maps flow definitions to resource specs; `*ValidationError` for
   ambiguous / unknown / duplicate resources
-- **StatusUpdater** - Writes conditions to Flow status with retry-on-conflict
+- **StatusUpdater** - Persists `status.observedGeneration`, `Ready`, `currentPeriod`, and
+  `resources` via an optimistic-locked merge patch with conflict retry; skips the patch
+  when the desired status is semantically equal to the stored one; removes the legacy
+  `Processed` condition type
 - **TimeCalculator** - Computes timing delays. Recurring periods are allowed to cross
   midnight for duration math; zero-duration periods (start == end) are rejected. Note:
   `pkg/period` currently refuses cross-midnight recurring windows at activation time, so

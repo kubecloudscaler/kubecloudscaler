@@ -24,10 +24,16 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service/handlers"
@@ -183,14 +189,82 @@ func (r *FlowReconciler) initializeChain() service.Handler {
 }
 
 // SetupWithManager sets up the controller with the Manager.
+//
+// The Flow object itself keeps IgnoreDeletionPredicate (generation change or deletion
+// timestamp). Owned K8s and Gcp children get their own predicate — childEnqueuePredicate —
+// so a child status update that actually changes the Flow's rollup enqueues the Flow, while
+// IgnoreDeletionPredicate's generation-only rule would otherwise have ignored it (a status
+// update does not bump the child's own generation).
 func (r *FlowReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.chain = r.initializeChain()
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kubecloudscalerv1alpha3.Flow{}).
-		Owns(&kubecloudscalerv1alpha3.K8s{}).
-		Owns(&kubecloudscalerv1alpha3.Gcp{}).
-		WithEventFilter(utils.IgnoreDeletionPredicate()).
+		For(&kubecloudscalerv1alpha3.Flow{}, builder.WithPredicates(utils.IgnoreDeletionPredicate())).
+		Owns(&kubecloudscalerv1alpha3.K8s{}, builder.WithPredicates(childEnqueuePredicate())).
+		Owns(&kubecloudscalerv1alpha3.Gcp{}, builder.WithPredicates(childEnqueuePredicate())).
 		Named("flow").
 		Complete(r)
+}
+
+// childWatchSignature is the subset of a K8s/Gcp child's status that determines whether a
+// Flow's rollup (status.resources, Ready) needs to be recomputed: two children with equal
+// signatures produce identical FlowResourceStatus / RollupFlowReady output, so comparing
+// this struct is sufficient to decide whether a status update is worth an enqueue.
+type childWatchSignature struct {
+	periodType  string
+	periodName  string
+	failedCount int
+	readyStatus metav1.ConditionStatus
+	readyReason string
+}
+
+// childStatusGetter is implemented by *kubecloudscalerv1alpha3.K8s and *.Gcp.
+type childStatusGetter interface {
+	client.Object
+	GetStatus() *common.ScalerStatus
+}
+
+// childWatchSignatureOf extracts the watch-relevant status fields from a K8s or Gcp child.
+// ok is false for any other object type, which should not occur given this predicate is
+// only ever registered on Owns(&K8s{}) / Owns(&Gcp{}).
+func childWatchSignatureOf(obj client.Object) (childWatchSignature, bool) {
+	getter, ok := obj.(childStatusGetter)
+	if !ok {
+		return childWatchSignature{}, false
+	}
+
+	status := getter.GetStatus()
+	sig := childWatchSignature{}
+	if status.CurrentPeriod != nil {
+		sig.periodType = status.CurrentPeriod.Type
+		sig.periodName = status.CurrentPeriod.Name
+		sig.failedCount = len(status.CurrentPeriod.Failed)
+	}
+	if ready := meta.FindStatusCondition(status.Conditions, shared.ConditionTypeReady); ready != nil {
+		sig.readyStatus = ready.Status
+		sig.readyReason = ready.Reason
+	}
+	return sig, true
+}
+
+// childEnqueuePredicate enqueues the owning Flow when a K8s or Gcp child's
+// status.currentPeriod.type, status.currentPeriod.name, the length of
+// status.currentPeriod.failed, or the Ready condition's status/reason changes. A
+// metadata-only child update (e.g. an annotation change) does not. Create and delete
+// events always enqueue — predicate.Funcs defaults Create/Delete to true when
+// CreateFunc/DeleteFunc are left unset, which is exactly what design 7.2 asks for ("Create
+// and delete of a child still enqueue the Flow").
+func childEnqueuePredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldSig, oldOK := childWatchSignatureOf(e.ObjectOld)
+			newSig, newOK := childWatchSignatureOf(e.ObjectNew)
+			if !oldOK || !newOK {
+				// Unexpected object type for this predicate; enqueue rather than silently
+				// drop the event.
+				return true
+			}
+			return oldSig != newSig
+		},
+	}
 }

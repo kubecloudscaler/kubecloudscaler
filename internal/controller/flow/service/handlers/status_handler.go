@@ -19,20 +19,32 @@ package handlers
 import (
 	"fmt"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 )
 
+// flowChildLabel and resourceNameLabel are the labels ResourceCreatorService stamps on
+// every K8s/Gcp child it creates (see resource_creator.go). flowChildLabel selects a
+// Flow's children; resourceNameLabel is spec.resources.*.name (FlowResourceStatus.Name),
+// distinct from the generated child CR name.
+const (
+	flowChildLabel    = "flow"
+	resourceNameLabel = "resource"
+)
+
 var _ service.Handler = (*StatusHandler)(nil)
 
-// StatusHandler persists ctx.Condition on the Flow status via the StatusUpdater service,
-// falling back to a default success condition when the chain terminated before
-// ProcessingHandler populated one. Also arms the success requeue cadence — but only when
-// processing actually succeeded, so recoverable processing failures fall through to the
-// controller's error-requeue default.
+// StatusHandler is the last handler in the Flow chain. It lists the K8s and Gcp children
+// this Flow owns, builds status.resources from their Ready condition and current period,
+// evaluates status.currentPeriod as the parent window (spec.periods, without any
+// per-resource delay), rolls all of that into the Ready condition via
+// service.RollupFlowReady, and persists the result through the StatusUpdater service.
 type StatusHandler struct {
 	next          service.Handler
 	statusUpdater service.StatusUpdater
@@ -44,21 +56,34 @@ func NewStatusHandler(statusUpdater service.StatusUpdater) service.Handler {
 }
 
 func (h *StatusHandler) Execute(ctx *service.FlowReconciliationContext) error {
-	// Prefer the condition populated by ProcessingHandler so both success and failure paths
-	// are reflected on Flow.status. Fall back to a default success condition only when no
-	// handler contributed one (e.g. the chain terminated before ProcessingHandler for a
-	// reason other than deletion cleanup).
-	cond := ctx.Condition
-	if cond == nil {
-		cond = &metav1.Condition{
-			Type:    conditionTypeProcessed,
-			Status:  metav1.ConditionTrue,
-			Reason:  "ProcessingSucceeded",
-			Message: "Flow processed successfully",
-		}
+	// generation is the generation this reconcile observed at Fetch time, not a later Get
+	// inside UpdateFlowStatus's retry — same rule as the K8s/Gcp status handlers.
+	generation := ctx.Flow.Generation
+	processingFailed := ctx.ProcessingError != nil
+
+	resources, err := collectChildResourceStatuses(ctx)
+	if err != nil {
+		return shared.NewRecoverableError(fmt.Errorf("list flow children: %w", err))
 	}
 
-	if err := h.statusUpdater.UpdateFlowStatus(ctx.Ctx, ctx.Flow, *cond); err != nil {
+	currentPeriod, periodErr := flowPeriod(ctx)
+	if periodErr != nil {
+		ctx.Logger.Error().Err(periodErr).Msg("unable to evaluate flow period")
+		processingFailed = true
+		currentPeriod = nil
+	}
+
+	condition := service.RollupFlowReady(resources, processingFailed)
+	// RollupFlowReady's message is a fixed, generic string for InvalidFlow so the function
+	// stays a pure (children, bool) -> Condition mapping. Prefer the actual processing
+	// error here, matching design 7.2 ("message names the failing step when there is one").
+	if processingFailed && ctx.ProcessingError != nil {
+		condition.Message = ctx.ProcessingError.Error()
+	}
+
+	if err := h.statusUpdater.UpdateFlowStatus(
+		ctx.Ctx, ctx.Flow, generation, condition, currentPeriod, resources,
+	); err != nil {
 		return shared.NewRecoverableError(fmt.Errorf("update flow status: %w", err))
 	}
 
@@ -77,4 +102,86 @@ func (h *StatusHandler) Execute(ctx *service.FlowReconciliationContext) error {
 
 func (h *StatusHandler) SetNext(next service.Handler) {
 	h.next = next
+}
+
+// childStatusGetter is implemented by *kubecloudscalerv1alpha3.K8s and *.Gcp, letting
+// collectChildResourceStatuses read either kind's status without a type switch per field.
+type childStatusGetter interface {
+	client.Object
+	GetStatus() *common.ScalerStatus
+}
+
+// collectChildResourceStatuses lists the K8s and Gcp objects owned by ctx.Flow (selected by
+// the "flow" label ResourceCreatorService stamps on every child it creates) and builds one
+// FlowResourceStatus per child.
+func collectChildResourceStatuses(ctx *service.FlowReconciliationContext) ([]kubecloudscalerv1alpha3.FlowResourceStatus, error) {
+	selector := client.MatchingLabels{flowChildLabel: ctx.Flow.Name}
+
+	var k8sList kubecloudscalerv1alpha3.K8sList
+	if err := ctx.Client.List(ctx.Ctx, &k8sList, selector); err != nil {
+		return nil, fmt.Errorf("list K8s children: %w", err)
+	}
+
+	var gcpList kubecloudscalerv1alpha3.GcpList
+	if err := ctx.Client.List(ctx.Ctx, &gcpList, selector); err != nil {
+		return nil, fmt.Errorf("list Gcp children: %w", err)
+	}
+
+	resources := make([]kubecloudscalerv1alpha3.FlowResourceStatus, 0, len(k8sList.Items)+len(gcpList.Items))
+	for i := range k8sList.Items {
+		resources = append(resources, childResourceStatus(&k8sList.Items[i], "K8s"))
+	}
+	for i := range gcpList.Items {
+		resources = append(resources, childResourceStatus(&gcpList.Items[i], "Gcp"))
+	}
+
+	return resources, nil
+}
+
+// childResourceStatus builds one FlowResourceStatus row from a child's labels and status.
+// Ready is left at its zero value ("") when the child has no Ready condition yet, per
+// design 7.2.
+func childResourceStatus(obj childStatusGetter, kind string) kubecloudscalerv1alpha3.FlowResourceStatus {
+	status := obj.GetStatus()
+
+	row := kubecloudscalerv1alpha3.FlowResourceStatus{
+		Name: obj.GetLabels()[resourceNameLabel],
+		Kind: kind,
+	}
+
+	if status.CurrentPeriod != nil {
+		row.PeriodType = status.CurrentPeriod.Type
+		row.PeriodName = status.CurrentPeriod.Name
+		row.SuccessCount = int32(len(status.CurrentPeriod.Successful))
+		row.FailedCount = int32(len(status.CurrentPeriod.Failed))
+	}
+
+	if ready := meta.FindStatusCondition(status.Conditions, shared.ConditionTypeReady); ready != nil {
+		row.Ready = ready.Status
+	}
+
+	return row
+}
+
+// flowPeriod evaluates the Flow's own spec.periods — the parent window, before any
+// per-resource start/end delay — the same way utils.SetActivePeriod evaluates a scaler's
+// periods. A fresh, throwaway common.ScalerStatus is passed in only so SetActivePeriod has
+// somewhere to write; only the resulting active period's Type/Name is kept.
+func flowPeriod(ctx *service.FlowReconciliationContext) (*kubecloudscalerv1alpha3.FlowPeriodStatus, error) {
+	specPeriods := ctx.Flow.Spec.Periods
+	periods := make([]*common.ScalerPeriod, len(specPeriods))
+	for i := range specPeriods {
+		periods[i] = &specPeriods[i]
+	}
+
+	var scratch common.ScalerStatus
+	onPeriod, err := utils.SetActivePeriod(ctx.Logger, periods, &scratch, false)
+	if err != nil {
+		return nil, fmt.Errorf("resolve active period: %w", err)
+	}
+
+	return &kubecloudscalerv1alpha3.FlowPeriodStatus{
+		Name: onPeriod.Name,
+		Type: string(onPeriod.Type),
+	}, nil
 }

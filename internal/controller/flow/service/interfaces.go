@@ -73,10 +73,28 @@ type ResourceMapper interface {
 
 // StatusUpdater defines the interface for updating flow status.
 // Returns error only; caller is responsible for requeue timing.
+//
+// Parameters, built by the status handler from ctx.ProcessingError and the owned K8s/Gcp
+// children:
+//   - generation is metadata.generation observed at the start of this reconcile — the
+//     Fetch-time read, not a later Get inside UpdateFlowStatus's retry (same rule as
+//     Task 3's K8s/Gcp status handlers).
+//   - condition is the Ready condition computed by RollupFlowReady. Its ObservedGeneration
+//     is set by UpdateFlowStatus from generation above.
+//   - currentPeriod is the parent window, evaluated without per-resource delays. nil when
+//     it could not be evaluated.
+//   - resources is the latest observation of each owned child, replaced as a whole.
+//
+// Takes plain parameters rather than a bundled struct so this interface has no dependency
+// from the mock in testutil back onto this package (which would be an import cycle, since
+// some *_test.go files here are in-package and already import testutil).
 type StatusUpdater interface {
 	UpdateFlowStatus(
 		ctx context.Context,
 		flow *kubecloudscalerv1alpha3.Flow,
+		generation int64,
 		condition metav1.Condition,
+		currentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus,
+		resources []kubecloudscalerv1alpha3.FlowResourceStatus,
 	) error
 }

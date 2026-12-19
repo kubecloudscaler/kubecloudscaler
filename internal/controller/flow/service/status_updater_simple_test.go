@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 )
 
 var _ = Describe("StatusUpdaterService", func() {
@@ -51,12 +52,11 @@ var _ = Describe("StatusUpdaterService", func() {
 	})
 
 	Describe("UpdateFlowStatus", func() {
-		Context("when updating with a success condition", func() {
+		Context("when updating with a Ready=True condition", func() {
 			It("should update the flow status successfully", func() {
 				flow := &kubecloudscalerv1alpha3.Flow{
 					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-flow",
-						Namespace: "default",
+						Name: "test-flow",
 					},
 					Status: kubecloudscalerv1alpha3.FlowStatus{
 						Conditions: []metav1.Condition{},
@@ -67,23 +67,22 @@ var _ = Describe("StatusUpdaterService", func() {
 				Expect(err).ToNot(HaveOccurred())
 
 				condition := metav1.Condition{
-					Type:    "Processed",
+					Type:    shared.ConditionTypeReady,
 					Status:  metav1.ConditionTrue,
-					Reason:  "ProcessingSucceeded",
-					Message: "Flow processed successfully",
+					Reason:  shared.ReasonReconciled,
+					Message: "0 children ready",
 				}
 
-				err = svc.UpdateFlowStatus(context.Background(), flow, condition)
+				err = svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)
 				Expect(err).ToNot(HaveOccurred())
 			})
 		})
 
-		Context("when updating with an error condition", func() {
+		Context("when updating with a Ready=False condition", func() {
 			It("should update the flow status successfully", func() {
 				flow := &kubecloudscalerv1alpha3.Flow{
 					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-flow-error",
-						Namespace: "default",
+						Name: "test-flow-error",
 					},
 					Status: kubecloudscalerv1alpha3.FlowStatus{
 						Conditions: []metav1.Condition{},
@@ -94,13 +93,13 @@ var _ = Describe("StatusUpdaterService", func() {
 				Expect(err).ToNot(HaveOccurred())
 
 				condition := metav1.Condition{
-					Type:    "Error",
-					Status:  metav1.ConditionTrue,
-					Reason:  "ProcessingFailed",
-					Message: "Flow processing failed",
+					Type:    shared.ConditionTypeReady,
+					Status:  metav1.ConditionFalse,
+					Reason:  shared.ReasonInvalidFlow,
+					Message: "flow processing failed",
 				}
 
-				err = svc.UpdateFlowStatus(context.Background(), flow, condition)
+				err = svc.UpdateFlowStatus(context.Background(), flow, flow.Generation, condition, nil, nil)
 				Expect(err).ToNot(HaveOccurred())
 			})
 		})

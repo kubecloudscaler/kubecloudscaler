@@ -24,7 +24,11 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/flow/service/handlers"
@@ -36,51 +40,165 @@ import (
 var _ = Describe("StatusHandler", func() {
 	var (
 		logger   zerolog.Logger
+		scheme   *runtime.Scheme
 		reconCtx *service.FlowReconciliationContext
 		updater  *testutil.MockStatusUpdater
 	)
 
 	BeforeEach(func() {
 		logger = zerolog.Nop()
+		scheme = runtime.NewScheme()
+		Expect(kubecloudscalerv1alpha3.AddToScheme(scheme)).To(Succeed())
+
 		updater = &testutil.MockStatusUpdater{}
 		reconCtx = &service.FlowReconciliationContext{
 			Ctx:    context.Background(),
 			Logger: &logger,
-			Flow:   &kubecloudscalerv1alpha3.Flow{ObjectMeta: metav1.ObjectMeta{Name: "test-flow"}},
+			Flow: &kubecloudscalerv1alpha3.Flow{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-flow", Generation: 3},
+			},
+			Client: fake.NewClientBuilder().WithScheme(scheme).Build(),
 		}
 	})
 
-	Context("When ProcessingHandler populated a failure condition", func() {
-		It("persists the failure condition exactly as recorded", func() {
+	Context("When processing succeeded and the Flow has no children", func() {
+		It("persists Ready=True/Reconciled", func() {
+			h := handlers.NewStatusHandler(updater)
+
+			Expect(h.Execute(reconCtx)).To(Succeed())
+			Expect(updater.CallCount).To(Equal(1))
+			Expect(updater.LastCondition.Type).To(Equal(shared.ConditionTypeReady))
+			Expect(updater.LastCondition.Status).To(Equal(metav1.ConditionTrue))
+			Expect(updater.LastCondition.Reason).To(Equal(shared.ReasonReconciled))
+			Expect(updater.LastGeneration).To(Equal(reconCtx.Flow.Generation))
+			Expect(updater.LastResources).To(BeEmpty())
+			Expect(reconCtx.RequeueAfter).To(Equal(utils.ReconcileSuccessDuration))
+		})
+	})
+
+	Context("When ProcessingHandler recorded a ProcessingError", func() {
+		It("persists Ready=False/InvalidFlow with the processing error as the message", func() {
+			reconCtx.ProcessingError = service.NewValidationError(service.ReasonUnknownPeriod,
+				fmt.Errorf("period foo referenced in flows but not defined"))
 			reconCtx.Condition = &metav1.Condition{
 				Type:    "Processed",
 				Status:  metav1.ConditionFalse,
-				Reason:  "UnknownPeriod",
+				Reason:  string(service.ReasonUnknownPeriod),
 				Message: "period foo referenced in flows but not defined",
 			}
 			h := handlers.NewStatusHandler(updater)
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
-			Expect(updater.CallCount).To(Equal(1))
 			Expect(updater.LastCondition.Status).To(Equal(metav1.ConditionFalse))
-			Expect(updater.LastCondition.Reason).To(Equal("UnknownPeriod"))
-			Expect(reconCtx.RequeueAfter).To(Equal(utils.ReconcileSuccessDuration))
+			Expect(updater.LastCondition.Reason).To(Equal(shared.ReasonInvalidFlow))
+			Expect(updater.LastCondition.Message).To(ContainSubstring("period foo referenced in flows but not defined"))
+			// A processing failure must not arm the success requeue cadence.
+			Expect(reconCtx.RequeueAfter).To(BeZero())
 		})
 	})
 
-	Context("When no condition was populated", func() {
-		It("falls back to a default ProcessingSucceeded condition", func() {
+	Context("When the Flow owns K8s and Gcp children", func() {
+		It("builds status.resources from their labels, period, and Ready condition", func() {
+			readyChild := &kubecloudscalerv1alpha3.K8s{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "flow-test-flow-apps",
+					Labels: map[string]string{"flow": "test-flow", "resource": "apps"},
+				},
+				Status: common.ScalerStatus{
+					CurrentPeriod: &common.ScalerStatusPeriod{
+						Type: "down",
+						Name: "nightly",
+						Successful: []common.ScalerStatusSuccess{
+							{Kind: "deployment", Name: "api"},
+						},
+					},
+					Conditions: []metav1.Condition{
+						{Type: shared.ConditionTypeReady, Status: metav1.ConditionTrue, Reason: shared.ReasonPeriodApplied},
+					},
+				},
+			}
+			notReadyChild := &kubecloudscalerv1alpha3.Gcp{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "flow-test-flow-vms",
+					Labels: map[string]string{"flow": "test-flow", "resource": "vms"},
+				},
+			}
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(readyChild, notReadyChild).
+				Build()
 			h := handlers.NewStatusHandler(updater)
 
 			Expect(h.Execute(reconCtx)).To(Succeed())
-			Expect(updater.LastCondition.Status).To(Equal(metav1.ConditionTrue))
-			Expect(updater.LastCondition.Reason).To(Equal("ProcessingSucceeded"))
+			Expect(updater.LastResources).To(HaveLen(2))
+
+			byName := map[string]kubecloudscalerv1alpha3.FlowResourceStatus{}
+			for _, r := range updater.LastResources {
+				byName[r.Name] = r
+			}
+
+			Expect(byName["apps"].Kind).To(Equal("K8s"))
+			Expect(byName["apps"].PeriodType).To(Equal("down"))
+			Expect(byName["apps"].PeriodName).To(Equal("nightly"))
+			Expect(byName["apps"].Ready).To(Equal(metav1.ConditionTrue))
+			Expect(byName["apps"].SuccessCount).To(Equal(int32(1)))
+
+			Expect(byName["vms"].Kind).To(Equal("Gcp"))
+			Expect(byName["vms"].Ready).To(BeEmpty())
+
+			// One child has not reported Ready yet, so the rollup is Unknown, not True.
+			Expect(updater.LastCondition.Status).To(Equal(metav1.ConditionUnknown))
+			Expect(updater.LastCondition.Reason).To(Equal(shared.ReasonChildrenNotReady))
+		})
+	})
+
+	Context("When the Flow declares a recurring period", func() {
+		It("evaluates status.currentPeriod from spec.periods without any per-resource delay", func() {
+			reconCtx.Flow.Spec.Periods = []common.ScalerPeriod{
+				{
+					Type: common.PeriodTypeDown,
+					Name: "nightly",
+					Time: common.TimePeriod{
+						Recurring: &common.RecurringPeriod{
+							Days:      []common.DayOfWeek{common.DayAll},
+							StartTime: "00:00",
+							EndTime:   "23:59",
+						},
+					},
+				},
+			}
+			h := handlers.NewStatusHandler(updater)
+
+			Expect(h.Execute(reconCtx)).To(Succeed())
+			Expect(updater.LastCurrentPeriod).ToNot(BeNil())
+			Expect(updater.LastCurrentPeriod.Name).To(Equal("nightly"))
+			Expect(updater.LastCurrentPeriod.Type).To(Equal(string(common.PeriodTypeDown)))
+		})
+	})
+
+	Context("When listing children fails", func() {
+		It("returns a RecoverableError without calling the StatusUpdater", func() {
+			reconCtx.Client = &erroringListClient{Client: reconCtx.Client}
+			h := handlers.NewStatusHandler(updater)
+
+			err := h.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(shared.IsRecoverableError(err)).To(BeTrue())
+			Expect(updater.CallCount).To(Equal(0))
 		})
 	})
 
 	Context("When the status update fails", func() {
 		It("returns a RecoverableError", func() {
-			updater.UpdateFlowStatusFunc = func(_ context.Context, _ *kubecloudscalerv1alpha3.Flow, _ metav1.Condition) error {
+			updater.UpdateFlowStatusFunc = func(
+				_ context.Context,
+				_ *kubecloudscalerv1alpha3.Flow,
+				_ int64,
+				_ metav1.Condition,
+				_ *kubecloudscalerv1alpha3.FlowPeriodStatus,
+				_ []kubecloudscalerv1alpha3.FlowResourceStatus,
+			) error {
 				return fmt.Errorf("boom")
 			}
 			h := handlers.NewStatusHandler(updater)
@@ -92,3 +210,13 @@ var _ = Describe("StatusHandler", func() {
 		})
 	})
 })
+
+// erroringListClient wraps a client.Client and fails every List call, so tests can exercise
+// StatusHandler's error path when it cannot enumerate a Flow's children.
+type erroringListClient struct {
+	client.Client
+}
+
+func (e *erroringListClient) List(_ context.Context, _ client.ObjectList, _ ...client.ListOption) error {
+	return fmt.Errorf("list failed")
+}

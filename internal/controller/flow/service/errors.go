@@ -36,9 +36,14 @@ var (
 	IsRecoverableError  = shared.IsRecoverableError
 )
 
-// ValidationReason is the closed set of reasons carried by a ValidationError. Values flow
-// through to Flow.status as condition Reason strings, so they are a public contract and
-// must remain stable — rename with care.
+// ValidationReason is the closed set of reasons carried by a ValidationError. Since the
+// status handler started rolling up Flow Ready from RollupFlowReady (design 7.2), these
+// values no longer become the condition's Reason — that is always one of RollupFlowReady's
+// four fixed reasons (Reconciled, ChildrenNotReady, ChildScalingFailed, InvalidFlow). They
+// still surface in the Ready condition's Message when processing fails (via
+// ProcessingError.Error(), which embeds the Reason — see ValidationError.Error()), and
+// ProcessingHandler still sets them as ctx.Condition.Reason for its own tests. They remain
+// a public contract and must stay stable — rename with care.
 type ValidationReason string
 
 const (

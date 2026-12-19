@@ -58,9 +58,11 @@ type FlowReconciliationContext struct {
 	// Set by: FetchHandler
 	Flow *kubecloudscalerv1alpha3.Flow
 
-	// Condition is the Processed condition to persist on the Flow status.
+	// Condition is a success/failure snapshot ProcessingHandler records for its own
+	// observability and tests. StatusHandler no longer persists it: since Task 4, the
+	// persisted Ready condition is computed from ProcessingError and the owned children via
+	// service.RollupFlowReady, not from this field.
 	// Set by: ProcessingHandler (success or failure)
-	// Used by: StatusHandler
 	Condition *metav1.Condition
 
 	// ProcessingError carries the error produced by ProcessFlow, if any. The processing

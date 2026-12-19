@@ -138,20 +138,40 @@ func (m *MockTimeCalculator) GetPeriodDuration(period *common.ScalerPeriod) (tim
 }
 
 // MockStatusUpdater is a mock implementation of the StatusUpdater interface.
-// The last condition passed to UpdateFlowStatus is kept on LastCondition so tests can
-// assert the Reason/Message recorded on the Flow even when the call succeeds.
+// The last arguments passed to UpdateFlowStatus are kept on the LastXxx fields so tests can
+// assert what the handler computed even when the call succeeds.
 type MockStatusUpdater struct {
-	UpdateFlowStatusFunc func(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow, condition metav1.Condition) error
-	LastCondition        *metav1.Condition
-	CallCount            int
+	UpdateFlowStatusFunc func(
+		ctx context.Context,
+		flow *kubecloudscalerv1alpha3.Flow,
+		generation int64,
+		condition metav1.Condition,
+		currentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus,
+		resources []kubecloudscalerv1alpha3.FlowResourceStatus,
+	) error
+	LastCondition     *metav1.Condition
+	LastGeneration    int64
+	LastCurrentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus
+	LastResources     []kubecloudscalerv1alpha3.FlowResourceStatus
+	CallCount         int
 }
 
-func (m *MockStatusUpdater) UpdateFlowStatus(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow, condition metav1.Condition) error {
+func (m *MockStatusUpdater) UpdateFlowStatus(
+	ctx context.Context,
+	flow *kubecloudscalerv1alpha3.Flow,
+	generation int64,
+	condition metav1.Condition,
+	currentPeriod *kubecloudscalerv1alpha3.FlowPeriodStatus,
+	resources []kubecloudscalerv1alpha3.FlowResourceStatus,
+) error {
 	m.CallCount++
 	copied := condition
 	m.LastCondition = &copied
+	m.LastGeneration = generation
+	m.LastCurrentPeriod = currentPeriod
+	m.LastResources = resources
 	if m.UpdateFlowStatusFunc != nil {
-		return m.UpdateFlowStatusFunc(ctx, flow, condition)
+		return m.UpdateFlowStatusFunc(ctx, flow, generation, condition, currentPeriod, resources)
 	}
 	return nil
 }

@@ -38,6 +38,17 @@ const (
 	// ReasonPeriodInvalid is the Ready reason when the period spec could not be evaluated.
 	ReasonPeriodInvalid = "PeriodInvalid"
 
+	// ReasonReconciled is the Flow Ready reason when processing succeeded and every owned
+	// child is Ready=True, or there is no child.
+	ReasonReconciled = "Reconciled"
+	// ReasonChildrenNotReady is the Flow Ready reason when a child exists with no Ready
+	// condition yet.
+	ReasonChildrenNotReady = "ChildrenNotReady"
+	// ReasonChildScalingFailed is the Flow Ready reason when any owned child is Ready=False.
+	ReasonChildScalingFailed = "ChildScalingFailed"
+	// ReasonInvalidFlow is the Flow Ready reason when the Flow spec failed validation.
+	ReasonInvalidFlow = "InvalidFlow"
+
 	// noactionPeriodType is the domain period type for "no active period".
 	noactionPeriodType = "noaction"
 )
