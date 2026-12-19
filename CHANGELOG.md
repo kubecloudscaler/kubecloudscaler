@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.13.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.12.1...v1.13.0) (2026-12-19)
+
+
+### Features
+
+* align scaler status with Kubernetes conventions ([#356](https://github.com/kubecloudscaler/kubecloudscaler/issues/356)) ([3cf4950](https://github.com/kubecloudscaler/kubecloudscaler/commit/3cf495098426481918ee75c8318ad89766e8c807))
+* **gcp:** add instance-group-managers resource type ([#286](https://github.com/kubecloudscaler/kubecloudscaler/issues/286)) ([0921f8a](https://github.com/kubecloudscaler/kubecloudscaler/commit/0921f8ad6074d72a2b0d820a0b62730bec3f3af4))
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#341](https://github.com/kubecloudscaler/kubecloudscaler/issues/341)) ([031bd5f](https://github.com/kubecloudscaler/kubecloudscaler/commit/031bd5f9b6d323bc1842d399125ad9820fe49bab))
+* **deps:** update all non-major dependencies ([#344](https://github.com/kubecloudscaler/kubecloudscaler/issues/344)) ([70f873b](https://github.com/kubecloudscaler/kubecloudscaler/commit/70f873b9c8c97770de3b0f4818b55043ad228599))
+* **deps:** update all non-major dependencies ([#346](https://github.com/kubecloudscaler/kubecloudscaler/issues/346)) ([073e77d](https://github.com/kubecloudscaler/kubecloudscaler/commit/073e77db10f005ab6e8a4741c70651d5db8fb559))
+* **deps:** update github.com/actions/actions-runner-controller digest to 98a9112 ([#340](https://github.com/kubecloudscaler/kubecloudscaler/issues/340)) ([ae3df78](https://github.com/kubecloudscaler/kubecloudscaler/commit/ae3df78a6d3b2a5795c1c21fd9f30d451e9c0d46))
+* restore main after k8s 0.38 bump ([#347](https://github.com/kubecloudscaler/kubecloudscaler/issues/347)) ([cad0f7d](https://github.com/kubecloudscaler/kubecloudscaler/commit/cad0f7d21905766867ed1177fdfea78cf610c063))
+* retry failed restore at period end ([#348](https://github.com/kubecloudscaler/kubecloudscaler/issues/348)) ([fe6ac11](https://github.com/kubecloudscaler/kubecloudscaler/commit/fe6ac11a59e806eb583526e4b12156c07e7f028d))
+
 ## [1.12.1](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.12.0...v1.12.1) (2026-12-15)
 
 
