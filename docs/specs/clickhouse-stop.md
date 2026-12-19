@@ -134,7 +134,7 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
 - AC19. Both types combine with `deployments` or `scaledobjects` in one CR: neither is in `AppsResources` or `HpaResources`.
 - AC20. On a cluster without the Altinity CRDs, listing the type fails. It is reported as one failure (`Name: "N/A"`), and the scaler's other types are still processed (existing loop, `scaling_handler.go:70-95`).
 - AC21. The generated ClusterRole (`config/rbac/role.yaml`, `helm/templates/manager-rbac.yaml`) grants `get;list;patch` on both resources, nothing more.
-- AC22. Deleting the scaler CR (`restoreOnDelete`, default true) attempts one restore of every object it changed, through the existing finalizer path: S1 down, then delete → object as in AC8. A failed restore is not reported and does not block the deletion (shared finalizer path).
+- AC22. Deleting the scaler CR (`restoreOnDelete`, default true) restores every object it changed, through the shared finalizer path: S1 down, then delete → object as in AC8. While the restore fails, the scaler CR keeps its finalizer and retries every minute, for at most 10 minutes after the deletion, with the failures in status; past that bound it is deleted anyway.
 
 **Docs** (`docs/content/docs/usage/resources/k8s.md`)
 - AC23. The page lists both types and the values written. It also states:
@@ -146,13 +146,12 @@ Unit criteria exercise the strategy and the updater on unstructured objects. **[
   - CR annotations reach the pods, Services, PVCs, PDB and Secrets unless the five scaler keys (listed exactly) are in the operator's `annotation.exclude`;
   - a GitOps tool rendering `spec.stop` or the CR annotations with self-heal must ignore `/spec/stop` and the `kubecloudscaler.cloud/*` annotations; if `orig` is lost while the scaler holds a CR stopped, the CR stays stopped with no error, and the sign is a CR with `spec.stop` set and no scaler annotation outside every period;
   - Keeper's windows keep at least 5 minutes from the servers' (the scaler requeues every minute, and two scaler CRs requeue independently);
-  - a restore that fails at the end of a window is retried only at the next period change, because the controller skips a steady out-of-period state (shared by every type);
   - two scaler CRs selecting the same CR flip it on every reconcile, each flip a full cluster stop or start;
   - the rollback procedure below.
 
 ## Rollback
 
-- **Deleting the scaler CR** attempts one restore of the objects (AC22); run the leftover listing below afterwards.
+- **Deleting the scaler CR** restores the objects (AC22), retrying a failed restore for at most 10 minutes; run the leftover listing below afterwards.
 - **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
 - The `original-value` format (compact JSON) is persisted on live objects: a later format change must still read it.
 - **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:

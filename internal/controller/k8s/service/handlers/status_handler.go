@@ -17,6 +17,8 @@ limitations under the License.
 package handlers
 
 import (
+	"time"
+
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
@@ -43,10 +45,17 @@ func NewStatusHandler() service.Handler {
 // Execute updates the scaler status and performs finalizer cleanup if needed.
 //
 // Behavior:
-//   - If ShouldFinalize: Removes finalizer, returns without requeue
+//   - If ShouldFinalize and a restoreOnDelete restore failed within RestoreOnDeleteTimeout:
+//     keeps the finalizer, records the failures in status, requeues
+//   - If ShouldFinalize otherwise: Removes finalizer, returns without requeue
 //   - Otherwise: Updates status with success/failure results, sets requeue
 func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 	// Handle finalizer cleanup if the object is being deleted
+	if ctx.ShouldFinalize && utils.HoldFinalizerForRestore(
+		ctx.Scaler.Spec.Config.RestoreOnDelete, ctx.FailedResults, ctx.Scaler.DeletionTimestamp) {
+		return h.holdFinalizer(ctx)
+	}
+
 	if ctx.ShouldFinalize {
 		ctx.Logger.Info().Str("name", ctx.Scaler.Name).Msg("removing finalizer")
 		if err := patchRemoveFinalizer(ctx); err != nil {
@@ -66,32 +75,7 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 		return nil
 	}
 
-	// Capture desired status from in-memory state set by earlier handlers. Taken as a
-	// DeepCopy so the retry loop's fresh Get cannot alias the Successful/Failed slices.
-	if ctx.Scaler.Status.CurrentPeriod == nil {
-		ctx.Scaler.Status.CurrentPeriod = &common.ScalerStatusPeriod{}
-	}
-	ctx.Scaler.Status.CurrentPeriod.Successful = ctx.SuccessResults
-	ctx.Scaler.Status.CurrentPeriod.Failed = ctx.FailedResults
-	ctx.Scaler.Status.Comments = ptr.To("time period processed")
-
-	desiredPeriod := ctx.Scaler.Status.CurrentPeriod.DeepCopy()
-	desiredComments := ctx.Scaler.Status.Comments
-
-	// Persist status via optimistic-locked merge patch, scoped to the status subresource.
-	// Patching (not Update) transmits only the fields we changed and respects
-	// resourceVersion on conflict. Retry re-fetches the latest object inside the closure so
-	// each attempt builds its patch base from fresh state.
-	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &kubecloudscalerv1alpha3.K8s{}
-		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
-			return err
-		}
-		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		latest.Status.CurrentPeriod = desiredPeriod.DeepCopy()
-		latest.Status.Comments = desiredComments
-		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
-	}); err != nil {
+	if err := persistStatus(ctx, "time period processed"); err != nil {
 		if apierrors.IsNotFound(err) {
 			// Scaler was deleted mid-reconcile — nothing to update.
 			ctx.Logger.Debug().Msg("scaler vanished before status could be updated, skipping")
@@ -127,6 +111,54 @@ func (h *StatusHandler) Execute(ctx *service.ReconciliationContext) error {
 // SetNext establishes the next handler in the chain.
 func (h *StatusHandler) SetNext(next service.Handler) {
 	h.next = next
+}
+
+// holdFinalizer keeps the finalizer of a scaler being deleted while its restore fails, so the
+// restore is retried; the failures stay visible in its status.
+func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error {
+	deadline := ctx.Scaler.DeletionTimestamp.Add(utils.RestoreOnDeleteTimeout)
+	ctx.Logger.Warn().
+		Int("failed", len(ctx.FailedResults)).
+		Time("deadline", deadline).
+		Msg("restore on delete failed, keeping finalizer to retry")
+	if err := persistStatus(ctx, "restore on delete failed, retrying until "+deadline.UTC().Format(time.RFC3339)); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		ctx.Logger.Error().Err(err).Msg("unable to update scaler status")
+		ctx.RequeueAfter = utils.ReconcileErrorDuration
+		return service.NewRecoverableError(err)
+	}
+	if ctx.RequeueAfter == 0 {
+		ctx.RequeueAfter = utils.ReconcileSuccessDuration
+	}
+	return nil
+}
+
+// persistStatus writes the in-memory period, the scaling results and comments to the status
+// subresource via an optimistic-locked merge patch, re-fetching and retrying on 409 conflicts.
+func persistStatus(ctx *service.ReconciliationContext, comments string) error {
+	if ctx.Scaler.Status.CurrentPeriod == nil {
+		ctx.Scaler.Status.CurrentPeriod = &common.ScalerStatusPeriod{}
+	}
+	ctx.Scaler.Status.CurrentPeriod.Successful = ctx.SuccessResults
+	ctx.Scaler.Status.CurrentPeriod.Failed = ctx.FailedResults
+	ctx.Scaler.Status.Comments = ptr.To(comments)
+
+	// DeepCopy so the retry loop's fresh Get cannot alias the Successful/Failed slices.
+	desiredPeriod := ctx.Scaler.Status.CurrentPeriod.DeepCopy()
+	desiredComments := ctx.Scaler.Status.Comments
+
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := &kubecloudscalerv1alpha3.K8s{}
+		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
+			return err
+		}
+		patch := client.MergeFromWithOptions(latest.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		latest.Status.CurrentPeriod = desiredPeriod.DeepCopy()
+		latest.Status.Comments = desiredComments
+		return ctx.Client.Status().Patch(ctx.Ctx, latest, patch)
+	})
 }
 
 // patchRemoveFinalizer removes ScalerFinalizer via an optimistic-locked merge patch, re-fetching

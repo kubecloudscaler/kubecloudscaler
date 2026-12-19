@@ -333,13 +333,12 @@ spec:
   ```
 
 - **GitOps with self-heal**: a tool rendering `spec.stop` or the CR annotations must ignore `/spec/stop` and the `kubecloudscaler.cloud/*` annotations. If the `kubecloudscaler.cloud/original-value` annotation is lost while the scaler holds a CR stopped, the CR stays stopped with no error; the sign is a CR with `spec.stop` set and no scaler annotation outside every period.
-- **A restore that fails at the end of a window is retried only at the next period change**: the controller skips a steady out-of-period state (shared by every type).
 - **Two scaler CRs selecting the same CR flip it on every reconcile**, each flip a full cluster stop or start.
 - **Changed between read and write**: a conflict on another field (labels, status) is retried up to 3 attempts; a conflict on `spec.stop` or a scaler annotation is reported as a failure.
 
 ### Rollback
 
-- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) attempts one restore of every object it changed. A failed restore is not reported and the scaler CR is deleted anyway: after deleting it, run the leftover listing below, which must return nothing.
+- **Deleting the scaler CR** (`restoreOnDelete`, default `true`) restores every object it changed. While the restore fails, the scaler CR keeps its finalizer and retries every minute, for at most 10 minutes after the deletion, with the failures in `status.currentPeriod.failed`; past that bound it is deleted anyway: after deleting it, run the leftover listing below, which must return nothing.
 - **Rolling the scaler back to a release without these types during a window** leaves the objects as they are, as below.
 - **Removing a type, narrowing the selection (`namespaces`, `names`, `labelSelector`, the `kubecloudscaler.cloud/ignore` label), or uninstalling the scaler, during a window** leaves the objects as they are. Remove a type outside every period. If one was missed:
 
@@ -592,6 +591,9 @@ status:
         reason: "Deployment not found in namespace"
   comments: "time period processed"
 ```
+
+Outside every period, a run that leaves `failed` entries is retried at every reconcile (every minute) until the restore succeeds.
+With `restoreOnDelete`, a deleted scaler whose restore fails keeps its finalizer and retries every minute, for at most 10 minutes after the deletion; `comments` then reads `restore on delete failed, retrying until <deadline>`.
 
 ## Best Practices
 
