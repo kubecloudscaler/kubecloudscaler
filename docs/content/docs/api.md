@@ -156,7 +156,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `types` _[common.ResourceKind](#commonresourcekind) array_ | Types of resources K8s: deployments, statefulsets, ... (default: deployments) GCP: VM-instances, ... (default: vm-instances) |   |   |
+| `types` _[common.ResourceKind](#commonresourcekind) array_ | Types of resources K8s: deployments, statefulsets, ... (default: deployments) GCP: vm-instances, instance-group-managers (default: vm-instances) |   |   |
 | `names` _string array_ | Names of resources to manage |   |   |
 | `labelSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#labelselector-v1-meta)_ | Labels selectors |   |   |
 

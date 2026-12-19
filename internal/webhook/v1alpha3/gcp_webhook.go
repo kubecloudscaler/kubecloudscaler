@@ -19,12 +19,15 @@ package v1alpha3
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
+	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 )
 
 var gcplog = logf.Log.WithName("gcp-resource")
@@ -77,6 +80,21 @@ func (v *GcpCustomValidator) validateGcp(gcp *kubecloudscalerv1alpha3.Gcp) error
 		if err := validatePeriod(p, i); err != nil {
 			return err
 		}
+	}
+
+	res := gcp.Spec.Resources
+	if !slices.Contains(res.Types, common.ResourceInstanceGroupManagers) {
+		if err := gcpUtils.ValidateLabelSelector(res.LabelSelector); err != nil {
+			return fmt.Errorf("invalid resources.labelSelector: %w", err)
+		}
+		return nil
+	}
+
+	if err := gcpUtils.ValidateMIGSelection(res.Names, res.LabelSelector); err != nil {
+		return fmt.Errorf("invalid resources for instance-group-managers: %w", err)
+	}
+	if len(res.Names) > 0 && len(res.Types) > 1 {
+		return fmt.Errorf("invalid resources: %w", gcpUtils.ErrNamesSharedAcrossTypes)
 	}
 
 	return nil

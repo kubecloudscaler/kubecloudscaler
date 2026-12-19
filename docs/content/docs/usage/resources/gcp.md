@@ -86,9 +86,20 @@ spec:
 | `compute.instances.list` | Always | List instances to scale |
 | `compute.instances.start` | Always | Start stopped instances |
 | `compute.instances.stop` | Always | Stop running instances |
-| `compute.zoneOperations.get` | Always | Check operation status |
+| `compute.zoneOperations.get` | When `waitForOperation` is `true` | Check operation status |
 
-The predefined role `roles/compute.instanceAdmin.v1` covers all of the above. For least-privilege, create a custom role with only these five permissions.
+**Minimum GCP IAM Permissions** (for Managed Instance Groups, `instance-group-managers`):
+
+| Permission | Required | Used for |
+|------------|----------|----------|
+| `compute.regions.get` | Always | Discover zones in the configured region |
+| `compute.instanceGroupManagers.list` | When using `names` | List zonal MIGs |
+| `compute.instances.list` | When using `labelSelector` | Discover MIGs from labeled instances |
+| `compute.instanceGroupManagers.get` | Always | List the managed instances of each MIG |
+| `compute.instanceGroupManagers.update` | Always | `stopInstances` / `startInstances` |
+| `compute.zoneOperations.get` | When `waitForOperation` is `true` | Check operation status |
+
+The predefined role `roles/compute.instanceAdmin.v1` covers VM and MIG permissions above. For least-privilege, create a custom role with only the permissions you need.
 
 ## Supported Resource Types
 
@@ -96,11 +107,13 @@ The predefined role `roles/compute.instanceAdmin.v1` covers all of the above. Fo
 
 KubeCloudScaler can manage GCP Compute Engine VM instances. By default, it targets all VM instances in the specified project and region.
 
+VMs that belong to a Managed Instance Group are never stopped or started by `vm-instances` (the MIG autohealer would recreate them). They are reported as failed in the status, so scale them with `instance-group-managers` instead.
+
 #### Resource Selection
 
 - **types**: Specify resource types to manage (default: `vm-instances`)
 - **names**: List specific instance names to target
-- **labelSelector**: Filter instances using GCP labels
+- **labelSelector**: Filter instances using GCP labels. Only `matchLabels` is supported; `matchExpressions` is rejected by the webhook.
 
 **Example targeting specific instances**:
 ```yaml
@@ -129,6 +142,50 @@ spec:
   config:
     projectId: my-project
     region: us-central1
+```
+
+### Managed Instance Groups
+
+KubeCloudScaler starts and stops instances in **zonal** Managed Instance Groups on a schedule, using `instanceGroupManagers.stopInstances` / `startInstances`. Boot disks are preserved, and the autohealer does not recreate the stopped instances.
+
+**Limitations**:
+- Zonal MIGs only (regional MIGs are not mutated)
+- Exactly one of `names` or `labelSelector` is required. There is no "all MIGs" mode, because that would include GKE node pools.
+- `labelSelector` supports `matchLabels` only (not `matchExpressions`)
+- `names` cannot be combined with other resource types in the same `Gcp` resource, because each type would read the same names. Use a separate `Gcp` resource per type.
+- If a GCP autoscaler is attached to the MIG, it may recreate running capacity after a stop — disable or coordinate the autoscaler for off-hours schedules
+- Success means the MIG accepted the request (or, with `waitForOperation: true`, that the operation completed). Each instance's own stop/start is re-checked on the next reconcile.
+
+#### Resource Selection
+
+- **names**: Explicit zonal MIG names
+- **labelSelector**: Discover zonal MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled instances that are standalone or in a regional MIG are reported as failed.
+
+**Example targeting MIGs by name**:
+```yaml
+spec:
+  resources:
+    types:
+      - instance-group-managers
+    names:
+      - my-zonal-mig
+  config:
+    projectId: my-project
+    region: europe-west1
+```
+
+**Example discovering MIGs via instance labels**:
+```yaml
+spec:
+  resources:
+    types:
+      - instance-group-managers
+    labelSelector:
+      matchLabels:
+        lifecyclemanager: kubecloudscaler
+  config:
+    projectId: my-project
+    region: europe-west1
 ```
 
 ## Configuration Options

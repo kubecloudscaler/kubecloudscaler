@@ -12,14 +12,15 @@ import (
 type ResourceKind string
 
 const (
-	ResourceDeployments   ResourceKind = "deployments"
-	ResourceStatefulSets  ResourceKind = "statefulsets"
-	ResourceCronJobs      ResourceKind = "cronjobs"
-	ResourceGithubARS     ResourceKind = "github-ars"
-	ResourceHPA           ResourceKind = "hpa"
-	ResourceScaledObjects ResourceKind = "scaledobjects"
-	ResourceCNPGClusters  ResourceKind = "cnpg-clusters"
-	ResourceVMInstances   ResourceKind = "vm-instances"
+	ResourceDeployments           ResourceKind = "deployments"
+	ResourceStatefulSets          ResourceKind = "statefulsets"
+	ResourceCronJobs              ResourceKind = "cronjobs"
+	ResourceGithubARS             ResourceKind = "github-ars"
+	ResourceHPA                   ResourceKind = "hpa"
+	ResourceScaledObjects         ResourceKind = "scaledobjects"
+	ResourceCNPGClusters          ResourceKind = "cnpg-clusters"
+	ResourceVMInstances           ResourceKind = "vm-instances"
+	ResourceInstanceGroupManagers ResourceKind = "instance-group-managers"
 
 	ResourceAltinityClickHouseInstallations       ResourceKind = "altinity-clickhouse-installations"
 	ResourceAltinityClickHouseKeeperInstallations ResourceKind = "altinity-clickhouse-keeper-installations"
@@ -29,7 +30,7 @@ const (
 type Resources struct {
 	// Types of resources
 	// K8s: deployments, statefulsets, ... (default: deployments)
-	// GCP: VM-instances, ... (default: vm-instances)
+	// GCP: vm-instances, instance-group-managers (default: vm-instances)
 	Types []ResourceKind `json:"types,omitempty"`
 	// Names of resources to manage
 	Names []string `json:"names,omitempty"`

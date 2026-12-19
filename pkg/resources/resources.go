@@ -7,6 +7,8 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	instancegroupmanagers "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/resources/instance-group-managers"
 	vminstances "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/resources/vm-instances"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/clickhouse"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/cnpg"
@@ -24,17 +26,19 @@ func NewResource(ctx context.Context, resourceName string, config Config, logger
 	ctx = logger.With().Str("resource-type", resourceName).Logger().WithContext(ctx)
 
 	switch resourceName {
-	case "deployments":
+	case string(common.ResourceDeployments):
 		return newDeploymentsResource(ctx, config)
-	case "statefulsets":
+	case string(common.ResourceStatefulSets):
 		return newStatefulSetsResource(ctx, config)
-	case "cronjobs":
+	case string(common.ResourceCronJobs):
 		return newCronJobsResource(ctx, config)
-	case "vm-instances":
+	case string(common.ResourceVMInstances):
 		return newVMInstancesResource(ctx, config)
-	case "github-ars":
+	case string(common.ResourceInstanceGroupManagers):
+		return newInstanceGroupManagersResource(ctx, config)
+	case string(common.ResourceGithubARS):
 		return newGitHubARSResource(ctx, config)
-	case "scaledobjects":
+	case string(common.ResourceScaledObjects):
 		return newScaledObjectsResource(ctx, config)
 	case "cnpg-clusters":
 		return newCNPGClustersResource(ctx, config)
@@ -79,6 +83,18 @@ func newCronJobsResource(ctx context.Context, config Config) (Resource, error) {
 	resource, err := cronjobs.New(ctx, config.K8s)
 	if err != nil {
 		return nil, fmt.Errorf("error creating cronjobs resource: %w", err)
+	}
+	return resource, nil
+}
+
+// newInstanceGroupManagersResource creates a new instance-group-managers resource
+func newInstanceGroupManagersResource(ctx context.Context, config Config) (Resource, error) {
+	if config.GCP == nil {
+		return nil, fmt.Errorf("GCP config is required for instance-group-managers resource")
+	}
+	resource, err := instancegroupmanagers.New(ctx, config.GCP)
+	if err != nil {
+		return nil, fmt.Errorf("error creating instance-group-managers resource: %w", err)
 	}
 	return resource, nil
 }
