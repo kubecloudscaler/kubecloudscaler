@@ -19,6 +19,7 @@ package handlers_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -309,6 +310,104 @@ var _ = Describe("StatusHandler", func() {
 			Expect(persisted.Status.CurrentPeriod.Successful).To(ConsistOf(
 				common.ScalerStatusSuccess{Name: "ok", Kind: "instance"},
 			))
+		})
+	})
+
+	Context("When the restoreOnDelete restore fails during deletion", func() {
+		var failed []common.ScalerStatusFailed
+
+		setupDeleting := func(deletedAt time.Time) {
+			scaler.Spec.Config.RestoreOnDelete = true
+			scaler.SetFinalizers([]string{handlers.ScalerFinalizer})
+			scaler.SetDeletionTimestamp(&metav1.Time{Time: deletedAt})
+			failed = []common.ScalerStatusFailed{{Kind: "vm-instances", Name: "vm-1", Reason: "operation failed"}}
+			reconCtx = &service.ReconciliationContext{
+				Ctx:            context.Background(),
+				Request:        ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-scaler", Namespace: "default"}},
+				Client:         fake.NewClientBuilder().WithScheme(scheme).WithObjects(scaler).WithStatusSubresource(scaler).Build(),
+				Logger:         &logger,
+				Scaler:         scaler,
+				ShouldFinalize: true,
+				FailedResults:  failed,
+			}
+		}
+
+		finalizerOnServer := func() bool {
+			latest := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			return slices.Contains(latest.GetFinalizers(), handlers.ScalerFinalizer)
+		}
+
+		It("keeps the finalizer, reports the failure in status and requeues within the bound", func() {
+			setupDeleting(time.Now())
+
+			err := statusHandler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.RequeueAfter).To(Equal(utils.ReconcileSuccessDuration))
+			Expect(finalizerOnServer()).To(BeTrue())
+			latest := &kubecloudscalerv1alpha3.Gcp{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			Expect(latest.Status.CurrentPeriod.Failed).To(Equal(failed))
+			Expect(*latest.Status.Comments).To(ContainSubstring("restore on delete failed"))
+		})
+
+		It("removes the finalizer once the bound is reached", func() {
+			setupDeleting(time.Now().Add(-utils.RestoreOnDeleteTimeout - time.Minute))
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(slices.Contains(reconCtx.Scaler.GetFinalizers(), handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("removes the finalizer when the restore succeeds", func() {
+			setupDeleting(time.Now())
+			reconCtx.FailedResults = nil
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(slices.Contains(reconCtx.Scaler.GetFinalizers(), handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("removes the finalizer when restoreOnDelete is disabled", func() {
+			setupDeleting(time.Now())
+			scaler.Spec.Config.RestoreOnDelete = false
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(slices.Contains(reconCtx.Scaler.GetFinalizers(), handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("keeps the finalizer and returns a recoverable error when the status write fails", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(
+						_ context.Context,
+						_ client.Client,
+						_ string,
+						_ client.Object,
+						_ ...client.SubResourceUpdateOption,
+					) error {
+						return fmt.Errorf("status update failure")
+					},
+				}).
+				Build()
+
+			err := statusHandler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(Equal(5 * time.Second))
+			Expect(finalizerOnServer()).To(BeTrue())
+		})
+
+		It("returns nil without requeue when the scaler is gone", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+
+			Expect(statusHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.RequeueAfter).To(BeZero())
 		})
 	})
 

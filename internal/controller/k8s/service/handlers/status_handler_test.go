@@ -19,6 +19,7 @@ package handlers_test
 import (
 	"context"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -38,6 +39,7 @@ import (
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service/handlers"
+	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/shared"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
 )
 
@@ -120,6 +122,104 @@ var _ = Describe("StatusHandler", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+	})
+
+	Context("When the restoreOnDelete restore fails during deletion", func() {
+		var failed []common.ScalerStatusFailed
+
+		setupDeleting := func(deletedAt time.Time) {
+			scaler.Spec.Config.RestoreOnDelete = true
+			controllerutil.AddFinalizer(scaler, handlers.ScalerFinalizer)
+			scaler.SetDeletionTimestamp(&metav1.Time{Time: deletedAt})
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(scaler).WithStatusSubresource(scaler).Build()
+			reconCtx.ShouldFinalize = true
+			failed = []common.ScalerStatusFailed{{Kind: "deployments", Name: "app", Reason: "conflict"}}
+			reconCtx.FailedResults = failed
+		}
+
+		It("keeps the finalizer, reports the failure in status and requeues within the bound", func() {
+			setupDeleting(time.Now())
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.RequeueAfter).To(Equal(utils.ReconcileSuccessDuration))
+			latest := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(latest, handlers.ScalerFinalizer)).To(BeTrue())
+			Expect(latest.Status.CurrentPeriod.Failed).To(Equal(failed))
+			Expect(*latest.Status.Comments).To(ContainSubstring("restore on delete failed"))
+		})
+
+		It("removes the finalizer once the bound is reached", func() {
+			setupDeleting(time.Now().Add(-utils.RestoreOnDeleteTimeout - time.Minute))
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("removes the finalizer when the restore succeeds", func() {
+			setupDeleting(time.Now())
+			reconCtx.FailedResults = nil
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("removes the finalizer when restoreOnDelete is disabled", func() {
+			setupDeleting(time.Now())
+			scaler.Spec.Config.RestoreOnDelete = false
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(controllerutil.ContainsFinalizer(reconCtx.Scaler, handlers.ScalerFinalizer)).To(BeFalse())
+		})
+
+		It("keeps the finalizer and returns a recoverable error when the status write fails", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(scaler).
+				WithStatusSubresource(scaler).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourcePatch: func(
+						_ context.Context,
+						_ client.Client,
+						_ string,
+						_ client.Object,
+						_ client.Patch,
+						_ ...client.SubResourcePatchOption,
+					) error {
+						return fmt.Errorf("status patch failure")
+					},
+				}).
+				Build()
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
+			Expect(reconCtx.RequeueAfter).To(Equal(shared.TransientRequeueAfter))
+			latest := &kubecloudscalerv1alpha3.K8s{}
+			Expect(reconCtx.Client.Get(reconCtx.Ctx, reconCtx.Request.NamespacedName, latest)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(latest, handlers.ScalerFinalizer)).To(BeTrue())
+		})
+
+		It("returns nil without requeue when the scaler is gone", func() {
+			setupDeleting(time.Now())
+			reconCtx.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+			reconCtx.RequeueAfter = 0
+
+			err := handler.Execute(reconCtx)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reconCtx.RequeueAfter).To(BeZero())
 		})
 	})
 

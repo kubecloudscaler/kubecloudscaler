@@ -2,7 +2,10 @@
 package utils
 
 import (
+	"time"
+
 	"github.com/rs/zerolog"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -92,4 +95,29 @@ func SetActivePeriod(
 	status.CurrentPeriod.Name = onPeriod.Name
 
 	return onPeriod, nil
+}
+
+// HasFailures reports whether the last recorded run left resources it could not scale.
+func HasFailures(cp *common.ScalerStatusPeriod) bool {
+	return cp != nil && len(cp.Failed) > 0
+}
+
+// HoldFinalizerForRestore reports whether a scaler being deleted keeps its finalizer so a failed
+// restoreOnDelete restore is retried, while now is before RestoreOnDeleteDeadline.
+func HoldFinalizerForRestore(restoreOnDelete bool, failed []common.ScalerStatusFailed, deletedAt *metav1.Time, now time.Time) bool {
+	return restoreOnDelete && len(failed) > 0 && deletedAt != nil && now.Before(RestoreOnDeleteDeadline(deletedAt))
+}
+
+// RestoreOnDeleteDeadline is the time past which a deleted scaler stops retrying a failed restore.
+// It returns the zero time when deletedAt is nil.
+func RestoreOnDeleteDeadline(deletedAt *metav1.Time) time.Time {
+	if deletedAt == nil {
+		return time.Time{}
+	}
+	return deletedAt.Add(RestoreOnDeleteTimeout)
+}
+
+// RestoreOnDeleteComment is the status comment of a deleted scaler holding its finalizer until deadline.
+func RestoreOnDeleteComment(deadline time.Time) string {
+	return "restore on delete failed, retrying until " + deadline.UTC().Format(time.RFC3339)
 }

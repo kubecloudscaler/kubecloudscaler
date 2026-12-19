@@ -41,7 +41,8 @@ const (
 //   - Validate period configuration
 //   - Determine current active period
 //   - Configure resource management settings
-//   - Handle "no action" periods (skip remaining handlers)
+//   - Skip remaining handlers on a steady "noaction" period, unless finalizing or the previous
+//     run left failures
 //   - Handle run-once periods (requeue until period ends)
 //
 // Error Handling:
@@ -87,6 +88,7 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	if scaler.Status.CurrentPeriod != nil {
 		prevPeriodName = scaler.Status.CurrentPeriod.Name
 	}
+	prevFailed := utils.HasFailures(scaler.Status.CurrentPeriod)
 
 	// Validate and determine the current time period
 	period, err := utils.SetActivePeriod(
@@ -117,9 +119,9 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 
 	// Skip reconciliation only when the controller was already in "noaction" on the previous
 	// cycle. If we just transitioned from an active period the scaling handler must still run
-	// to restore resource state.
-	// During deletion (ShouldFinalize), never skip: StatusHandler must run to remove the finalizer.
-	if !ctx.ShouldFinalize && prevPeriodName == periodPkg.NoactionPeriodName && period.Name == periodPkg.NoactionPeriodName {
+	// to restore resource state, and so must a retry of a restore that left failures.
+	// During deletion (ShouldFinalize), never skip: StatusHandler must run to restore, hold, or remove the finalizer.
+	if shouldSkipNoaction(ctx, prevPeriodName, prevFailed) {
 		ctx.Logger.Debug().Str("period", periodPkg.NoactionPeriodName).Msg("no action period, skipping")
 		ctx.SkipRemaining = true
 		ctx.RequeueAfter = utils.ReconcileSuccessDuration
@@ -131,6 +133,15 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 		return h.next.Execute(ctx)
 	}
 	return nil
+}
+
+// shouldSkipNoaction reports whether the period is still "noaction" (steady state) and the previous
+// run restored every resource. During deletion it is always false.
+func shouldSkipNoaction(ctx *service.ReconciliationContext, prevPeriodName string, prevFailed bool) bool {
+	if ctx.ShouldFinalize || prevFailed {
+		return false
+	}
+	return prevPeriodName == periodPkg.NoactionPeriodName && ctx.Period.Name == periodPkg.NoactionPeriodName
 }
 
 // SetNext sets the next handler in the chain.
