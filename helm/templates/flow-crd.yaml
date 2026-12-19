@@ -3,7 +3,7 @@ kind: CustomResourceDefinition
 metadata:
   name: flows.kubecloudscaler.cloud
   annotations:
-    controller-gen.kubebuilder.io/version: v0.20.1
+    controller-gen.kubebuilder.io/version: v0.23.0
   labels:
   {{- include "helm.labels" . | nindent 4 }}
 spec:
@@ -451,7 +451,6 @@ spec:
                       format: date-time
                       type: string
                     message:
-                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -490,6 +489,7 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
+                  - message
                   - reason
                   - status
                   - type
@@ -505,6 +505,10 @@ spec:
                   name:
                     type: string
                   type:
+                    enum:
+                    - up
+                    - down
+                    - noaction
                     type: string
                 type: object
               observedGeneration:
@@ -520,9 +524,13 @@ spec:
                   properties:
                     failedCount:
                       format: int32
+                      minimum: 0
                       type: integer
                     kind:
                       description: kind is "K8s" or "Gcp".
+                      enum:
+                      - K8s
+                      - Gcp
                       type: string
                     name:
                       description: name is the spec.resources.*.name, not the generated
@@ -531,13 +539,22 @@ spec:
                     periodName:
                       type: string
                     periodType:
+                      enum:
+                      - up
+                      - down
+                      - noaction
                       type: string
                     ready:
                       description: ready mirrors the child Ready condition status. Empty
                         when the child has no Ready condition yet.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
                       type: string
                     successCount:
                       format: int32
+                      minimum: 0
                       type: integer
                   required:
                   - kind

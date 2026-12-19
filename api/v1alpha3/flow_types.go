@@ -118,6 +118,7 @@ type FlowStatus struct {
 // FlowPeriodStatus defines the current parent period status for a Flow.
 type FlowPeriodStatus struct {
 	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:Enum=up;down;noaction
 	Type string `json:"type,omitempty"`
 }
 
@@ -126,13 +127,18 @@ type FlowResourceStatus struct {
 	// name is the spec.resources.*.name, not the generated child CR name.
 	Name string `json:"name"`
 	// kind is "K8s" or "Gcp".
-	Kind       string `json:"kind"`
+	// +kubebuilder:validation:Enum=K8s;Gcp
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:Enum=up;down;noaction
 	PeriodType string `json:"periodType,omitempty"`
 	PeriodName string `json:"periodName,omitempty"`
 	// ready mirrors the child Ready condition status. Empty when the child has no Ready condition yet.
-	Ready        metav1.ConditionStatus `json:"ready,omitempty"`
-	SuccessCount int32                  `json:"successCount,omitempty"`
-	FailedCount  int32                  `json:"failedCount,omitempty"`
+	// +kubebuilder:validation:Enum=True;False;Unknown
+	Ready metav1.ConditionStatus `json:"ready,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	SuccessCount int32 `json:"successCount,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	FailedCount int32 `json:"failedCount,omitempty"`
 }
 
 // +kubebuilder:object:root=true

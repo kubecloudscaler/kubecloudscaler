@@ -336,7 +336,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ |   |   |   |
-| `type` _string_ |   |   |   |
+| `type` _string_ |   |   | Enum: [up down noaction] |
 
 
 
@@ -350,10 +350,10 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ | name is the spec.resources.*.name, not the generated child CR name. |   |   |
-| `kind` _string_ | kind is "K8s" or "Gcp". |   |   |
-| `periodType` _string_ |   |   |   |
+| `kind` _string_ | kind is "K8s" or "Gcp". |   | Enum: [K8s Gcp] |
+| `periodType` _string_ |   |   | Enum: [up down noaction] |
 | `periodName` _string_ |   |   |   |
-| `ready` _[ConditionStatus](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#conditionstatus-v1-meta)_ | ready mirrors the child Ready condition status. Empty when the child has no Ready condition yet. |   |   |
+| `ready` _[ConditionStatus](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#conditionstatus-v1-meta)_ | ready mirrors the child Ready condition status. Empty when the child has no Ready condition yet. |   | Enum: [True False Unknown] |
 | `successCount` _integer_ |   |   |   |
 | `failedCount` _integer_ |   |   |   |
 

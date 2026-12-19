@@ -5,7 +5,7 @@ metadata:
   annotations:
     cert-manager.io/inject-ca-from: '{{ .Release.Namespace }}/{{ include "helm.fullname"
       . }}-serving-cert'
-    controller-gen.kubebuilder.io/version: v0.20.1
+    controller-gen.kubebuilder.io/version: v0.23.0
   labels:
   {{- include "helm.labels" . | nindent 4 }}
 spec:
@@ -251,7 +251,6 @@ spec:
                       format: date-time
                       type: string
                     message:
-                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -290,6 +289,7 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
+                  - message
                   - reason
                   - status
                   - type
@@ -679,7 +679,6 @@ spec:
                       format: date-time
                       type: string
                     message:
-                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -718,6 +717,7 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
+                  - message
                   - reason
                   - status
                   - type
@@ -1127,7 +1127,6 @@ spec:
                       format: date-time
                       type: string
                     message:
-                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -1166,6 +1165,7 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
+                  - message
                   - reason
                   - status
                   - type
