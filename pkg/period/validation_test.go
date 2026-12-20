@@ -76,6 +76,18 @@ func TestValidateConfigRejectsZeroDurationPeriods(t *testing.T) {
 	}
 }
 
+func TestValidateConfigAllowsMidnightEndOfDay(t *testing.T) {
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+			Days: []common.DayOfWeek{common.DayAll}, StartTime: "00:00", EndTime: "00:00",
+		}},
+	}
+	require.NoError(t, ValidateConfig(period))
+	_, err := New(period)
+	require.NoError(t, err)
+}
+
 func TestValidateConfigAcceptsValidFixedPeriod(t *testing.T) {
 	period := &common.ScalerPeriod{
 		Type: common.PeriodTypeDown,

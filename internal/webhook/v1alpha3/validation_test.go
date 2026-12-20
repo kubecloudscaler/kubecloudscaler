@@ -3,6 +3,7 @@ package v1alpha3
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -35,6 +36,32 @@ func TestFlowGetPeriodDurationRejectsEqualStartEnd(t *testing.T) {
 	}
 	_, err := validator.getPeriodDuration(period)
 	require.ErrorIs(t, err, periodPkg.ErrZeroPeriodDuration)
+}
+
+func TestFlowGetPeriodDurationAllowsMidnightEndOfDay(t *testing.T) {
+	validator := &FlowCustomValidator{}
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+			Days: []common.DayOfWeek{common.DayAll}, StartTime: "00:00", EndTime: "00:00",
+		}},
+	}
+	duration, err := validator.getPeriodDuration(period)
+	require.NoError(t, err)
+	require.Equal(t, 24*time.Hour, duration)
+}
+
+func TestFlowGetPeriodDurationAllowsEndOfDayBeforeMidnight(t *testing.T) {
+	validator := &FlowCustomValidator{}
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+			Days: []common.DayOfWeek{common.DayAll}, StartTime: "22:00", EndTime: "00:00",
+		}},
+	}
+	duration, err := validator.getPeriodDuration(period)
+	require.NoError(t, err)
+	require.Equal(t, 2*time.Hour, duration)
 }
 
 func TestFlowGetPeriodDurationRejectsInvalidFixedRanges(t *testing.T) {

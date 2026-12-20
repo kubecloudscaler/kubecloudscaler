@@ -20,6 +20,10 @@ Periods define when and how your resources should be scaled. Each scaler (K8s, G
 > Recurring periods **cannot cross midnight**. A period with `startTime: "22:00"` and `endTime: "07:00"` is invalid because the end time is before the start time within the same day. Use `reverse: true` instead.
 
 > [!NOTE]
+> For recurring periods, `startTime: "00:00"` and `endTime: "00:00"` is a full-day window
+> ending at `23:59:59`; other equal start/end values are rejected with a zero-duration error.
+
+> [!NOTE]
 > When `once` is enabled, KubeCloudScaler will only scale resources when transitioning into or out of the specified time range. Manual scaling operations will not be overridden.
 
 ## Period Structure

@@ -240,28 +240,14 @@ func (v *FlowCustomValidator) validateFlowTimings(flow *kubecloudscalercloudv1al
 	return nil
 }
 
-// getPeriodDuration calculates the duration of a period
+// getPeriodDuration calculates the duration of a period. A recurring end of 00:00 means
+// the end of the current day; 00:00 → 00:00 is a full-day window.
 func (v *FlowCustomValidator) getPeriodDuration(period *common.ScalerPeriod) (time.Duration, error) {
 	if err := periodPkg.ValidateConfig(period); err != nil {
 		return 0, err
 	}
 	if period.Time.Recurring != nil {
-		startTime, err := time.Parse("15:04", period.Time.Recurring.StartTime)
-		if err != nil {
-			return 0, fmt.Errorf("failed to parse start time: %w", err)
-		}
-		endTime, err := time.Parse("15:04", period.Time.Recurring.EndTime)
-		if err != nil {
-			return 0, fmt.Errorf("failed to parse end time: %w", err)
-		}
-
-		if endTime.Equal(startTime) {
-			return 0, periodPkg.ErrZeroPeriodDuration
-		}
-		if endTime.Before(startTime) {
-			return 0, periodPkg.ErrStartAfterEnd
-		}
-		return endTime.Sub(startTime), nil
+		return getRecurringPeriodDuration(period.Time.Recurring)
 	}
 
 	if period.Time.Fixed != nil {
@@ -285,4 +271,27 @@ func (v *FlowCustomValidator) getPeriodDuration(period *common.ScalerPeriod) (ti
 	}
 
 	return 0, fmt.Errorf("no valid time period found")
+}
+
+func getRecurringPeriodDuration(period *common.RecurringPeriod) (time.Duration, error) {
+	startTime, err := time.Parse("15:04", period.StartTime)
+	if err != nil {
+		return 0, fmt.Errorf("failed to parse start time: %w", err)
+	}
+	endTime, err := time.Parse("15:04", period.EndTime)
+	if err != nil {
+		return 0, fmt.Errorf("failed to parse end time: %w", err)
+	}
+
+	if endTime.Equal(startTime) && period.EndTime != "00:00" {
+		return 0, periodPkg.ErrZeroPeriodDuration
+	}
+	if endTime.Before(startTime) && period.EndTime != "00:00" {
+		return 0, periodPkg.ErrStartAfterEnd
+	}
+	// A midnight end means the end of the current day; equal midnight values are a full-day window.
+	if !endTime.After(startTime) {
+		endTime = endTime.Add(24 * time.Hour)
+	}
+	return endTime.Sub(startTime), nil
 }

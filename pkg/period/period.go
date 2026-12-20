@@ -198,7 +198,7 @@ func isPeriodActive(
 		return false, time.Time{}, time.Time{}, nil, err
 	}
 
-	if startTime.Equal(endTime) && (periodType != PeriodRecurringName || period.EndTime != midnightEndTime) {
+	if startTime.Equal(endTime) && period.EndTime != midnightEndTime {
 		return false, time.Time{}, time.Time{}, nil, ErrZeroPeriodDuration
 	}
 	if periodType == PeriodRecurringName {

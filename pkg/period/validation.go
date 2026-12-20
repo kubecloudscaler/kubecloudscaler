@@ -33,7 +33,7 @@ func ValidateConfig(period *common.ScalerPeriod) error {
 	if err != nil {
 		return err
 	}
-	if startTime.Equal(endTime) && (periodType != PeriodRecurringName || convertedPeriod.EndTime != midnightEndTime) {
+	if startTime.Equal(endTime) && convertedPeriod.EndTime != midnightEndTime {
 		return ErrZeroPeriodDuration
 	}
 	if periodType == PeriodRecurringName {
