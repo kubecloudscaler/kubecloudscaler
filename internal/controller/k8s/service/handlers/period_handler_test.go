@@ -116,6 +116,14 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
 			Expect(nextCalled).To(BeTrue())
 		})
+
+		It("should propagate DryRun through the reconciliation context", func() {
+			scaler.Spec.DryRun = true
+
+			Expect(handler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.ResourceConfig.K8s).ToNot(BeNil())
+			Expect(reconCtx.Scaler.Spec.DryRun).To(BeTrue())
+		})
 	})
 
 	Context("When noaction period is detected", func() {

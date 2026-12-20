@@ -88,6 +88,11 @@ func GetInstancesInZones(
 		}
 	}
 
+	// The API applies the filter, but also enforce it locally so callers get the
+	// same intersection semantics with any Compute-compatible client.
+	if filter != "" {
+		allInstances = FilterInstancesByLabels(allInstances, labelSelector)
+	}
 	return allInstances, nil
 }
 
@@ -165,7 +170,13 @@ func IsInstanceStopped(instance *computepb.Instance) bool {
 // IsInstanceTransitioning checks if an instance is in a transitional state
 func IsInstanceTransitioning(instance *computepb.Instance) bool {
 	status := GetInstanceStatus(instance)
-	return status == InstanceStopping || status == InstanceStarting
+	switch status {
+	case InstanceProvisioning, InstanceStaging, InstanceStopping, InstanceStarting,
+		InstanceSuspending, InstanceRepairing, InstanceDeprovisioning, InstancePending, InstancePendingStop:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsInstanceMIGManaged returns true if the instance is managed by any MIG (zonal or regional).

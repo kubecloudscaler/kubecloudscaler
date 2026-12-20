@@ -161,7 +161,7 @@ var _ = Describe("Clickhouse", func() {
 
 			success, failed, err := run(clickhouse.NewInstallations, downPeriod(0))
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: chiKindLabel, Name: "good", Namespace: testNs}))
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Kind).To(Equal(chiKindLabel))

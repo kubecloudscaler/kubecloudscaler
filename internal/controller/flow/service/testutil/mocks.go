@@ -81,6 +81,7 @@ type MockResourceCreator struct {
 		gcpResource kubecloudscalerv1alpha3.GcpResource,
 		periodsWithDelay []types.PeriodWithDelay,
 	) error
+	DeleteOrphanedChildrenFunc func(context.Context, *kubecloudscalerv1alpha3.Flow) error
 }
 
 func (m *MockResourceCreator) CreateK8sResource(
@@ -105,6 +106,13 @@ func (m *MockResourceCreator) CreateGcpResource(
 ) error {
 	if m.CreateGcpResourceFunc != nil {
 		return m.CreateGcpResourceFunc(ctx, flow, resourceName, gcpResource, periodsWithDelay)
+	}
+	return nil
+}
+
+func (m *MockResourceCreator) DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error {
+	if m.DeleteOrphanedChildrenFunc != nil {
+		return m.DeleteOrphanedChildrenFunc(ctx, flow)
 	}
 	return nil
 }

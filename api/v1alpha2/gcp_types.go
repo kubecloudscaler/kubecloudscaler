@@ -44,7 +44,8 @@ type GcpSpec struct {
 	Region string `json:"region,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`
-	// Restore resource state on CR deletion (default: true)
+	// RestoreOnDelete applies defaultPeriodType to managed resources when the CR is deleted.
+	// It does not restore the pre-CR state.
 	// +kubebuilder:default:=true
 	RestoreOnDelete bool `json:"restoreOnDelete"`
 	// Wait for operation to complete

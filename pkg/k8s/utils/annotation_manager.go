@@ -90,13 +90,15 @@ func (am *annotationManager) AddMinMaxAnnotations(
 	return annotations
 }
 
-// RestoreMinMaxAnnotations restores min/max values from annotations
+// RestoreMinMaxAnnotations restores legacy min/max values from annotations.
+// The boolean reports whether no restoration is needed. The legacy max result is
+// an int32; absent or invalid legacy values retain their historical zero-value behavior.
 //
 
 func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, int32, map[string]string, error) {
 	var (
-		minAsInt      int
-		maxAsInt      int
+		minAsInt      int64
+		maxAsInt      int64
 		err           error
 		isMinRestored bool
 		isMaxRestored bool
@@ -104,7 +106,7 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 
 	rep, isExists := annot[AnnotationsPrefix+"/"+AnnotationsMinOrigValue]
 	if isExists {
-		minAsInt, err = strconv.Atoi(rep)
+		minAsInt, err = strconv.ParseInt(rep, 10, 32)
 		if err != nil {
 			return false, nil, 0, annot, fmt.Errorf("error parsing min value: %w", err)
 		}
@@ -114,7 +116,7 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 
 	rep, isExists = annot[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue]
 	if isExists {
-		maxAsInt, err = strconv.Atoi(rep)
+		maxAsInt, err = strconv.ParseInt(rep, 10, 32)
 		if err != nil {
 			return false, nil, 0, annot, fmt.Errorf("error parsing max value: %w", err)
 		}
@@ -125,7 +127,6 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 	isRestored := isMinRestored && isMaxRestored
 	annot = am.RemoveAnnotations(annot)
 
-	//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
 	return isRestored, ptr.To(int32(minAsInt)), int32(maxAsInt), annot, nil
 }
 
@@ -183,14 +184,14 @@ func (am *annotationManager) AddIntAnnotations(annot map[string]string, curPerio
 
 func (am *annotationManager) RestoreIntAnnotations(annot map[string]string) (bool, *int32, map[string]string, error) {
 	var (
-		repAsInt   int
+		repAsInt   int64
 		err        error
 		isRestored bool
 	)
 
 	rep, isExists := annot[AnnotationsPrefix+"/"+AnnotationsOrigValue]
 	if isExists {
-		repAsInt, err = strconv.Atoi(rep)
+		repAsInt, err = strconv.ParseInt(rep, 10, 32)
 		if err != nil {
 			// Return false: the annotation exists but is corrupted, restoration has not happened.
 			return false, nil, annot, fmt.Errorf("error parsing int value: %w", err)
@@ -201,6 +202,5 @@ func (am *annotationManager) RestoreIntAnnotations(annot map[string]string) (boo
 
 	annot = am.RemoveAnnotations(annot)
 
-	//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
 	return isRestored, ptr.To(int32(repAsInt)), annot, nil
 }

@@ -60,6 +60,9 @@ func NewPeriodHandler() service.Handler {
 // Execute implements the Handler interface.
 // It validates periods and determines the current active period.
 func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
+	if ctx.SkipScaling {
+		return executeNext(ctx, h.next)
+	}
 	scaler := ctx.Scaler
 
 	// Configure resource management settings
@@ -71,6 +74,8 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 			Names:             scaler.Spec.Resources.Names,
 			LabelSelector:     scaler.Spec.Resources.LabelSelector,
 			DefaultPeriodType: scaler.Spec.Config.DefaultPeriodType,
+			DryRun:            scaler.Spec.DryRun,
+			WaitForOperation:  scaler.Spec.Config.WaitForOperation,
 		},
 	}
 
@@ -141,8 +146,12 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	}
 
 	ctx.Logger.Info().Str("period", period.Name).Str("type", string(period.Type)).Msg("active period set")
-	if h.next != nil && !ctx.SkipRemaining {
-		return h.next.Execute(ctx)
+	return executeNext(ctx, h.next)
+}
+
+func executeNext(ctx *service.ReconciliationContext, next service.Handler) error {
+	if next != nil && !ctx.SkipRemaining {
+		return next.Execute(ctx)
 	}
 	return nil
 }

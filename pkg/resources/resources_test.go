@@ -8,14 +8,18 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	autoscaleV2 "k8s.io/api/autoscaling/v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 	k8sUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 func TestNewResource_UnknownResource(t *testing.T) {
@@ -62,6 +66,7 @@ func TestNewResource_K8sResourcesWithNilK8sConfig(t *testing.T) {
 		"cnpg-clusters",
 		"altinity-clickhouse-installations",
 		"altinity-clickhouse-keeper-installations",
+		"hpa",
 	}
 
 	for _, resourceName := range k8sResources {
@@ -127,6 +132,7 @@ func TestGetAvailableResources(t *testing.T) {
 		"cnpg-clusters",
 		"altinity-clickhouse-installations",
 		"altinity-clickhouse-keeper-installations",
+		"hpa",
 	}
 
 	assert.ElementsMatch(t, expected, resources)
@@ -141,6 +147,61 @@ func TestGetAvailableResources_ReturnsDefensiveCopy(t *testing.T) {
 
 	second := GetAvailableResources()
 	assert.Equal(t, "deployments", second[0], "mutation of returned slice should not affect the original")
+}
+
+func validK8sConfig() Config {
+	return Config{K8s: &k8sUtils.Config{
+		Client:     k8sfake.NewSimpleClientset(),
+		Namespaces: []string{"default"},
+		Period:     &periodPkg.Period{Type: common.PeriodTypeDown},
+	}}
+}
+
+func TestNewResourceHPAWithValidConfig(t *testing.T) {
+	hpa := &autoscaleV2.HorizontalPodAutoscaler{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: autoscaleV2.HorizontalPodAutoscalerSpec{
+			MinReplicas: ptr.To(int32(3)),
+			MaxReplicas: 10,
+		},
+	}
+	client := k8sfake.NewSimpleClientset(hpa)
+	config := validK8sConfig()
+	config.K8s.Client = client
+	config.K8s.Period.MinReplicas = 1
+	config.K8s.Period.MaxReplicas = 3
+	resource, err := NewResource(context.Background(), "hpa", config, new(zerolog.Logger))
+	require.NoError(t, err)
+	require.NotNil(t, resource)
+	success, failed, err := resource.SetState(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, success, 1)
+	assert.Empty(t, failed)
+
+	updated, err := client.AutoscalingV2().HorizontalPodAutoscalers("default").Get(context.Background(), "web", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), *updated.Spec.MinReplicas)
+	assert.Equal(t, int32(3), updated.Spec.MaxReplicas)
+	var updates int
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "update" {
+			updates++
+		}
+	}
+	assert.Equal(t, 1, updates)
+}
+
+func TestNewResourceHorizontalPodAutoscalersAlias(t *testing.T) {
+	resource, err := NewResource(context.Background(), "horizontalpodautoscalers", validK8sConfig(), new(zerolog.Logger))
+	require.NoError(t, err)
+	require.NotNil(t, resource)
+}
+
+func TestResourceRegistryCanonicalNames(t *testing.T) {
+	for _, name := range GetAvailableResources() {
+		_, err := NewResource(context.Background(), name, Config{}, new(zerolog.Logger))
+		assert.NotErrorIs(t, err, ErrResourceNotFound, name)
+	}
 }
 
 func TestResourceKinds_AC18_ClickHouseConstants(t *testing.T) {

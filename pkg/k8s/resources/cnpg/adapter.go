@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rs/zerolog"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -54,26 +53,35 @@ func (c *clusterItem) SetAnnotations(annotations map[string]string) {
 // clusterLister implements ResourceLister for CloudNativePG Clusters.
 type clusterLister struct {
 	client dynamic.NamespaceableResourceInterface
-	logger *zerolog.Logger
 }
 
 func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
+	items, _, err := l.ListWithFailures(ctx, namespace, opts)
+	return items, err
+}
+
+// ListWithFailures returns valid items and conversion failures separately.
+func (l *clusterLister) ListWithFailures(
+	ctx context.Context,
+	namespace string,
+	opts metaV1.ListOptions,
+) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	items := make([]base.ResourceItem, 0, len(list.Items))
+	var failures []base.ItemFailure
 	for i := range list.Items {
 		item := &list.Items[i]
 		cluster := &Cluster{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, cluster); err != nil {
-			if l.logger != nil {
-				l.logger.Warn().Err(err).
-					Str("namespace", namespace).
-					Str("name", item.GetName()).
-					Msg("skipping Cluster item due to conversion failure")
-			}
+			failures = append(failures, base.ItemFailure{
+				Namespace: item.GetNamespace(),
+				Name:      item.GetName(),
+				Err:       fmt.Errorf("convert Cluster %s/%s: %w", item.GetNamespace(), item.GetName(), err),
+			})
 			continue
 		}
 		items = append(items, &clusterItem{
@@ -82,7 +90,7 @@ func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.
 		})
 	}
 
-	return items, nil
+	return items, failures, nil
 }
 
 // clusterGetter implements ResourceGetter for CloudNativePG Clusters.

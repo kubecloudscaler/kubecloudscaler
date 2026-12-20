@@ -90,6 +90,142 @@ func newItem(name, namespace string) *mockResourceItem {
 	return &mockResourceItem{name: name, namespace: namespace, annotations: map[string]string{}}
 }
 
+type mockFailureLister struct{ mockLister }
+
+func (m *mockFailureLister) ListWithFailures(
+	context.Context, string, metaV1.ListOptions,
+) ([]ResourceItem, []ItemFailure, error) {
+	return []ResourceItem{newItem("ok", "default")},
+		[]ItemFailure{{Namespace: "default", Name: "bad", Err: errors.New("bad object")}}, nil
+}
+
+func TestProcessorContinuesAfterItemConversionFailure(t *testing.T) {
+	processor := newTestProcessor(
+		&mockFailureLister{},
+		&mockGetter{getFn: func(_ context.Context, _, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+			return newItem(name, "default"), nil
+		}},
+		&mockUpdater{updateFn: func(_ context.Context, _ string, resource ResourceItem, _ metaV1.UpdateOptions) (ResourceItem, error) {
+			return resource, nil
+		}},
+		&mockStrategy{kind: "Deployment", applyScalingFn: func(context.Context, ResourceItem, string, *periodPkg.Period) (bool, error) {
+			return false, nil
+		}},
+		&utils.K8sResource{NsList: []string{"default"}, Period: &periodPkg.Period{}},
+	)
+
+	success, failed, err := processor.ProcessResources(context.Background())
+	require.Error(t, err)
+	assert.Len(t, success, 1)
+	require.Len(t, failed, 1)
+	assert.Equal(t, "bad", failed[0].Name)
+}
+
+type namespaceFailureLister struct {
+	mockLister
+}
+
+func (m *namespaceFailureLister) ListWithFailures(
+	ctx context.Context,
+	namespace string,
+	opts metaV1.ListOptions,
+) ([]ResourceItem, []ItemFailure, error) {
+	switch namespace {
+	case "first":
+		return []ResourceItem{newItem("first-ok", "first")},
+			[]ItemFailure{{Namespace: "first", Name: "first-bad", Err: errors.New("first conversion")}}, nil
+	case "second":
+		return nil, nil, errors.New("second list failed")
+	default:
+		return []ResourceItem{newItem("third-ok", "third")}, nil, nil
+	}
+}
+
+func TestProcessorFiltersItemFailuresBySelectedNames(t *testing.T) {
+	lister := &mockFailureLister{}
+	processor := newTestProcessor(
+		lister,
+		&mockGetter{getFn: func(_ context.Context, _, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+			return newItem(name, "default"), nil
+		}},
+		&mockUpdater{updateFn: func(_ context.Context, _ string, resource ResourceItem, _ metaV1.UpdateOptions) (ResourceItem, error) {
+			return resource, nil
+		}},
+		&mockStrategy{kind: "Deployment", applyScalingFn: func(context.Context, ResourceItem, string, *periodPkg.Period) (bool, error) {
+			return false, nil
+		}},
+		&utils.K8sResource{NsList: []string{"default"}, Names: []string{"ok"}, Period: &periodPkg.Period{}},
+	)
+
+	success, failed, err := processor.ProcessResources(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, success, 1)
+	assert.Empty(t, failed)
+}
+
+func TestProcessorPreservesPartialResultsAcrossNamespaceListErrors(t *testing.T) {
+	processor := newTestProcessor(
+		&namespaceFailureLister{},
+		&mockGetter{getFn: func(_ context.Context, namespace, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+			return newItem(name, namespace), nil
+		}},
+		&mockUpdater{updateFn: func(_ context.Context, _ string, resource ResourceItem, _ metaV1.UpdateOptions) (ResourceItem, error) {
+			return resource, nil
+		}},
+		&mockStrategy{kind: "Deployment", applyScalingFn: func(context.Context, ResourceItem, string, *periodPkg.Period) (bool, error) {
+			return false, nil
+		}},
+		&utils.K8sResource{NsList: []string{"first", "second", "third"}, Period: &periodPkg.Period{}},
+	)
+
+	success, failed, err := processor.ProcessResources(context.Background())
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "second list failed")
+	require.Len(t, success, 2)
+	assert.ElementsMatch(t, []string{"first-ok", "third-ok"}, []string{success[0].Name, success[1].Name})
+	require.Len(t, failed, 1)
+	assert.Equal(t, "first-bad", failed[0].Name)
+}
+
+func TestProcessorPropagatesNamespaceListCancellation(t *testing.T) {
+	processor := newTestProcessor(
+		&mockLister{listFn: func(context.Context, string, metaV1.ListOptions) ([]ResourceItem, error) {
+			return nil, context.Canceled
+		}},
+		&mockGetter{},
+		&mockUpdater{},
+		&mockStrategy{kind: "Deployment"},
+		&utils.K8sResource{NsList: []string{"first", "second"}, Period: &periodPkg.Period{}},
+	)
+
+	_, _, err := processor.ProcessResources(context.Background())
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestProcessorDryRunFromContextSkipsUpdate(t *testing.T) {
+	processor := newTestProcessor(
+		&mockLister{listFn: func(context.Context, string, metaV1.ListOptions) ([]ResourceItem, error) {
+			return []ResourceItem{newItem("dry-run", "default")}, nil
+		}},
+		&mockGetter{getFn: func(_ context.Context, _, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+			return newItem(name, "default"), nil
+		}},
+		&mockUpdater{updateFn: func(context.Context, string, ResourceItem, metaV1.UpdateOptions) (ResourceItem, error) {
+			t.Fatal("updater should not be called in dry-run mode")
+			return nil, nil
+		}},
+		&mockStrategy{kind: "Deployment", applyScalingFn: func(context.Context, ResourceItem, string, *periodPkg.Period) (bool, error) {
+			return false, nil
+		}},
+		&utils.K8sResource{NsList: []string{"default"}, Period: &periodPkg.Period{}},
+	)
+
+	success, failed, err := processor.ProcessResources(utils.WithDryRun(context.Background(), true))
+	require.NoError(t, err)
+	assert.Len(t, success, 1)
+	assert.Empty(t, failed)
+}
+
 // --- Tests ---
 
 func TestProcessResources(t *testing.T) {
@@ -99,6 +235,7 @@ func TestProcessResources(t *testing.T) {
 
 	tests := []struct {
 		name            string
+		ctx             context.Context
 		resource        *utils.K8sResource
 		lister          *mockLister
 		getter          *mockGetter
@@ -218,7 +355,7 @@ func TestProcessResources(t *testing.T) {
 			},
 			wantSuccessLen: 1,
 			wantFailedLen:  1,
-			wantErr:        false,
+			wantErr:        true,
 		},
 		{
 			name: "getter returns context.Canceled stops loop and returns error",
@@ -281,6 +418,40 @@ func TestProcessResources(t *testing.T) {
 			},
 			wantSuccessLen: 1,
 			wantFailedLen:  1,
+			wantErr:        true,
+		},
+		{
+			name: "dry run skips update and records success",
+			ctx:  utils.WithDryRun(context.Background(), true),
+			resource: &utils.K8sResource{
+				NsList: []string{"default"},
+				Period: &periodPkg.Period{},
+			},
+			lister: &mockLister{
+				listFn: func(_ context.Context, _ string, _ metaV1.ListOptions) ([]ResourceItem, error) {
+					return []ResourceItem{newItem("dry-run", "default")}, nil
+				},
+			},
+			getter: &mockGetter{
+				getFn: func(_ context.Context, _, name string, _ metaV1.GetOptions) (ResourceItem, error) {
+					return newItem(name, "default"), nil
+				},
+			},
+			updater: &mockUpdater{
+				updateFn: func(_ context.Context, _ string, _ ResourceItem, _ metaV1.UpdateOptions) (ResourceItem, error) {
+					t.Fatal("updater should not be called in dry-run mode")
+
+					return nil, nil
+				},
+			},
+			strategy: &mockStrategy{
+				kind: "Deployment",
+				applyScalingFn: func(_ context.Context, _ ResourceItem, _ string, _ *periodPkg.Period) (bool, error) {
+					return false, nil
+				},
+			},
+			wantSuccessLen: 1,
+			wantFailedLen:  0,
 			wantErr:        false,
 		},
 		{
@@ -345,7 +516,7 @@ func TestProcessResources(t *testing.T) {
 			},
 			wantSuccessLen: 0,
 			wantFailedLen:  1,
-			wantErr:        false,
+			wantErr:        true,
 		},
 		{
 			name: "full success path",
@@ -390,7 +561,11 @@ func TestProcessResources(t *testing.T) {
 
 			processor := newTestProcessor(tc.lister, tc.getter, tc.updater, tc.strategy, tc.resource)
 
-			success, failed, err := processor.ProcessResources(context.Background())
+			ctx := tc.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			success, failed, err := processor.ProcessResources(ctx)
 
 			if tc.wantErr {
 				require.Error(t, err)

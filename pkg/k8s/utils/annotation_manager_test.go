@@ -175,6 +175,23 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(result).ToNot(HaveKey(AnnotationsPrefix + "/" + AnnotationsMaxOrigValue))
 		})
 
+		It("keeps legacy zero max restoration explicit and documents manual migration", func() {
+			annotations := map[string]string{
+				AnnotationsPrefix + "/" + AnnotationsMinOrigValue: "2",
+				AnnotationsPrefix + "/" + AnnotationsMaxOrigValue: "0",
+			}
+
+			isRestored, min, max, result, err := annotationMgr.RestoreMinMaxAnnotations(annotations)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(isRestored).To(BeFalse())
+			Expect(*min).To(Equal(int32(2)))
+			Expect(max).To(Equal(int32(0)))
+			Expect(result).NotTo(HaveKey(AnnotationsPrefix + "/" + AnnotationsMaxOrigValue))
+			// Legacy zero is ambiguous with an originally absent max. Resources that
+			// need nil must be migrated to the versioned bounds payload manually.
+		})
+
 		It("should return true when no annotations exist", func() {
 			annotations := map[string]string{}
 
@@ -211,6 +228,32 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(isRestored).To(BeFalse())
 			Expect(min).To(BeNil())
 			Expect(max).To(Equal(int32(0)))
+		})
+	})
+
+	Context("Optional bounds annotations", func() {
+		It("preserves an absent max across repeated scaling", func() {
+			am := NewAnnotationManager().(OptionalBoundsAnnotationManager)
+			annotations := am.AddMinMaxBounds(nil, mockPeriod, ptr.To(int32(2)), nil)
+			annotations = am.AddMinMaxBounds(annotations, mockPeriod, ptr.To(int32(0)), ptr.To(int32(5)))
+
+			restored, _, err := am.RestoreMinMaxBounds(annotations)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(restored.Restored).To(BeFalse())
+			Expect(*restored.Min).To(Equal(int32(2)))
+			Expect(restored.MaxPresent).To(BeFalse())
+			Expect(restored.Max).To(BeNil())
+		})
+
+		It("distinguishes an explicit zero from an absent min", func() {
+			am := NewAnnotationManager().(OptionalBoundsAnnotationManager)
+			annotations := am.AddMinMaxBounds(nil, mockPeriod, nil, ptr.To(int32(0)))
+
+			restored, _, err := am.RestoreMinMaxBounds(annotations)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(restored.MinPresent).To(BeFalse())
+			Expect(restored.MaxPresent).To(BeTrue())
+			Expect(*restored.Max).To(Equal(int32(0)))
 		})
 	})
 

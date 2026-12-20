@@ -27,14 +27,14 @@ func (h *GithubAutoscalingRunnersets) init(client dynamic.Interface) {
 // SetState sets the state of Github Autoscaling Runnersets resources based on the current period.
 func (h *GithubAutoscalingRunnersets) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	// Create adapters
-	lister := &runnerSetLister{client: h.Client, logger: h.Logger}
+	lister := &runnerSetLister{client: h.Client}
 	getter := &runnerSetGetter{client: h.Client}
 	updater := &runnerSetUpdater{client: h.Client}
 
 	// Create scaling strategy
-	strategy := base.NewMinMaxReplicasStrategy(
+	strategy := base.NewMinMaxReplicasStrategyWithErrorGetter(
 		runnerSetKind,
-		getMinMaxReplicas,
+		getMinMaxReplicasWithError,
 		setMinMaxReplicas,
 		h.Logger,
 		h.AnnotationManager,

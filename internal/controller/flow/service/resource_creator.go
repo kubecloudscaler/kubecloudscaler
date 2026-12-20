@@ -23,8 +23,10 @@ import (
 	"fmt"
 
 	"github.com/rs/zerolog"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -35,6 +37,12 @@ import (
 
 // maxDNS1123SubdomainLength is the upper bound on a Kubernetes resource name.
 const maxDNS1123SubdomainLength = 253
+
+const (
+	flowLabel       = "flow"
+	resourceLabel   = "resource"
+	k8sResourceType = "k8s"
+)
 
 // ResourceCreatorService handles creation of K8s and GCP resources
 type ResourceCreatorService struct {
@@ -69,8 +77,8 @@ func (c *ResourceCreatorService) CreateK8sResource(
 		ObjectMeta: metav1.ObjectMeta{
 			Name: childResourceName(flow.Name, resourceName),
 			Labels: map[string]string{
-				"flow":     flow.Name,
-				"resource": resourceName,
+				flowLabel:     flow.Name,
+				resourceLabel: resourceName,
 			},
 		},
 		Spec: kubecloudscalerv1alpha3.K8sSpec{
@@ -96,8 +104,8 @@ func (c *ResourceCreatorService) CreateGcpResource(
 		ObjectMeta: metav1.ObjectMeta{
 			Name: childResourceName(flow.Name, resourceName),
 			Labels: map[string]string{
-				"flow":     flow.Name,
-				"resource": resourceName,
+				flowLabel:     flow.Name,
+				resourceLabel: resourceName,
 			},
 		},
 		Spec: kubecloudscalerv1alpha3.GcpSpec{
@@ -127,6 +135,76 @@ func (c *ResourceCreatorService) persistFlowChildResource(
 		Str("name", obj.GetName()).
 		Int("periods", len(allPeriods)).
 		Msgf("created/updated %s resource", kindLabel)
+	return nil
+}
+
+// DeleteOrphanedChildren removes K8s and Gcp scalers controlled by the flow whose
+// resource label is no longer declared in the corresponding per-kind flow spec.
+func (c *ResourceCreatorService) DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error {
+	wantedK8s := make(map[string]struct{}, len(flow.Spec.Resources.K8s))
+	for _, res := range flow.Spec.Resources.K8s {
+		wantedK8s[res.Name] = struct{}{}
+	}
+	wantedGcp := make(map[string]struct{}, len(flow.Spec.Resources.Gcp))
+	for _, res := range flow.Spec.Resources.Gcp {
+		wantedGcp[res.Name] = struct{}{}
+	}
+
+	if err := c.deleteOrphanedK8s(ctx, flow, wantedK8s); err != nil {
+		return err
+	}
+	return c.deleteOrphanedGcp(ctx, flow, wantedGcp)
+}
+
+func (c *ResourceCreatorService) deleteOrphanedK8s(
+	ctx context.Context,
+	flow *kubecloudscalerv1alpha3.Flow,
+	wanted map[string]struct{},
+) error {
+	var list kubecloudscalerv1alpha3.K8sList
+	if err := c.client.List(ctx, &list, client.MatchingLabels{flowLabel: flow.Name}); err != nil {
+		return fmt.Errorf("list flow k8s children: %w", err)
+	}
+	for i := range list.Items {
+		child := &list.Items[i]
+		if !metav1.IsControlledBy(child, flow) {
+			continue
+		}
+		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
+			continue
+		}
+		if err := client.IgnoreNotFound(c.client.Delete(ctx, child, client.Preconditions{
+			UID: &child.UID, ResourceVersion: &child.ResourceVersion,
+		})); err != nil {
+			return fmt.Errorf("delete orphaned k8s child %s: %w", child.Name, err)
+		}
+	}
+	return nil
+}
+
+func (c *ResourceCreatorService) deleteOrphanedGcp(
+	ctx context.Context,
+	flow *kubecloudscalerv1alpha3.Flow,
+	wanted map[string]struct{},
+) error {
+	var list kubecloudscalerv1alpha3.GcpList
+	if err := c.client.List(ctx, &list, client.MatchingLabels{flowLabel: flow.Name}); err != nil {
+		return fmt.Errorf("list flow gcp children: %w", err)
+	}
+	for i := range list.Items {
+		child := &list.Items[i]
+		if !metav1.IsControlledBy(child, flow) {
+			continue
+		}
+		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
+			continue
+		}
+		if err := client.IgnoreNotFound(c.client.Delete(ctx, child, client.Preconditions{
+			UID: &child.UID, ResourceVersion: &child.ResourceVersion,
+		})); err != nil {
+			return fmt.Errorf("delete orphaned gcp child %s: %w", child.Name, err)
+		}
+	}
 	return nil
 }
 
@@ -170,6 +248,28 @@ func childResourceName(flowName, resourceName string) string {
 	return name[:keep] + suffix
 }
 
+func verifyDesiredOwnership(desired, current client.Object) error {
+	desiredController := metav1.GetControllerOf(desired)
+	if desiredController == nil {
+		return nil
+	}
+	currentController := metav1.GetControllerOf(current)
+	if currentController == nil || currentController.UID != desiredController.UID {
+		groupResource := schema.GroupResource{Group: kubecloudscalerv1alpha3.GroupVersion.Group, Resource: k8sResourceType}
+		if _, ok := current.(*kubecloudscalerv1alpha3.Gcp); ok {
+			groupResource.Resource = "gcps"
+		}
+		groupResource.Group = kubecloudscalerv1alpha3.GroupVersion.Group
+		return apierrors.NewConflict(
+			groupResource,
+			current.GetName(),
+			fmt.Errorf("object %s is not controlled by flow %s", current.GetName(), desiredController.UID),
+		)
+	}
+	current.SetOwnerReferences(desired.GetOwnerReferences())
+	return nil
+}
+
 // createOrUpdateResource creates or updates a resource using controllerutil.CreateOrUpdate
 // to avoid TOCTOU races between Get and Update.
 func (c *ResourceCreatorService) createOrUpdateResource(ctx context.Context, obj client.Object) error {
@@ -179,6 +279,10 @@ func (c *ResourceCreatorService) createOrUpdateResource(ctx context.Context, obj
 		return fmt.Errorf("DeepCopy returned unexpected type %T", desiredObj)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, c.client, obj, func() error {
+		if err := verifyDesiredOwnership(desired, obj); err != nil {
+			return err
+		}
+
 		// After Get, obj may have been overwritten with cluster state.
 		// Merge desired labels and annotations with existing ones (preserve existing, overlay desired).
 		mergedLabels := obj.GetLabels()

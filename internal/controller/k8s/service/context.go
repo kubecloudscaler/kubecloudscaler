@@ -122,6 +122,9 @@ type ReconciliationContext struct {
 	// Used by: Handlers check this flag before calling next.Execute()
 	SkipRemaining bool
 
+	// SkipScaling bypasses period evaluation and resource scaling while allowing status/finalizer handling.
+	SkipScaling bool
+
 	// RequeueAfter is the requeue delay duration (first handler to set wins).
 	// Set by: Any handler (e.g., PeriodHandler for run-once periods)
 	// Used by: Controller (uses this value in ctrl.Result)

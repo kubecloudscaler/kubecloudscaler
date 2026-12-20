@@ -49,9 +49,9 @@ type K8sSpec struct {
 	ExcludeResources []string `json:"excludeResources,omitempty"`
 	// Labels selectors
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
-	// Deployment time annotation
+	// Deployment time annotation. Reserved; currently unused by the controller.
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
-	// Disable events
+	// Disable events. Reserved; currently unused by the controller.
 	DisableEvents bool `json:"disableEvents,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`

@@ -102,6 +102,16 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(reconCtx.Period.Name).To(Equal("always-up"))
 			Expect(reconCtx.SkipRemaining).To(BeFalse())
 		})
+
+		It("should copy DryRun and WaitForOperation into the resource config", func() {
+			scaler.Spec.DryRun = true
+			scaler.Spec.Config.WaitForOperation = true
+
+			Expect(periodHandler.Execute(reconCtx)).To(Succeed())
+			Expect(reconCtx.ResourceConfig.GCP).ToNot(BeNil())
+			Expect(reconCtx.ResourceConfig.GCP.DryRun).To(BeTrue())
+			Expect(reconCtx.ResourceConfig.GCP.WaitForOperation).To(BeTrue())
+		})
 	})
 
 	Context("When transitioning from an active period to noaction", func() {

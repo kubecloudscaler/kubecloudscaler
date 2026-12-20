@@ -1,14 +1,47 @@
 package scaledobjects
 
 import (
+	"context"
 	"testing"
 
+	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/utils/ptr"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+var scaledObjectTestGVR = schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}
+
+func scaledObjectUnstructured(name string, minReplicas interface{}) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "keda.sh/v1alpha1",
+		"kind":       "ScaledObject",
+		"metadata":   map[string]interface{}{"name": name, "namespace": "test-ns"},
+		"spec":       map[string]interface{}{"minReplicaCount": minReplicas},
+	}}
+}
+
+func TestScaledObjectListerListWithFailures(t *testing.T) {
+	scheme := runtime.NewScheme()
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		scheme,
+		map[schema.GroupVersionResource]string{scaledObjectTestGVR: "ScaledObjectList"},
+		scaledObjectUnstructured("good", int64(2)),
+		scaledObjectUnstructured("bad", "not-a-number"),
+	)
+	lister := &scaledObjectLister{client: client.Resource(scaledObjectTestGVR)}
+
+	items, failures, err := lister.ListWithFailures(context.Background(), "test-ns", metaV1.ListOptions{})
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
+	require.Len(t, failures, 1)
+	assert.Equal(t, "bad", failures[0].Name)
+}
 
 func TestSyncSpecReplicas_patchesOnlyReplicaFields(t *testing.T) {
 	obj := &unstructured.Unstructured{

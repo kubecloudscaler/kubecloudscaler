@@ -105,7 +105,7 @@ KubeCloudScaler can manage various types of Kubernetes workload resources. By de
 | `deployments` | Standard Kubernetes Deployments (default) |
 | `statefulsets` | StatefulSets for stateful applications |
 | `cronjobs` | Scheduled job resources |
-| `hpas` | Horizontal Pod Autoscalers |
+| `hpa` | Horizontal Pod Autoscalers |
 | `github-ars` | GitHub AutoScalingRunnerSets |
 | `scaledobjects` | KEDA ScaledObjects (use this for KEDA-managed Deployments/StatefulSets) |
 | `altinity-clickhouse-installations` | Altinity `ClickHouseInstallation` (`clickhouse.altinity.com/v1`), stopped through `spec.stop`; see [ClickHouse installations](#clickhouse-installations-altinity) |
@@ -114,7 +114,7 @@ KubeCloudScaler can manage various types of Kubernetes workload resources. By de
 > [!WARNING]
 > Do not target `deployments` or `statefulsets` directly when an autoscaler (HPA or KEDA `ScaledObject`) manages the same workload — the controllers fight over `.spec.replicas` and the workload never stabilizes:
 >
-> - **Down period with `minReplicas` > 0**: the HPA pulls the workload back to its own `minReplicas`, so replicas oscillate. Scale the `hpas` or `scaledobjects` type instead.
+> - **Down period with `minReplicas` > 0**: the HPA pulls the workload back to its own `minReplicas`, so replicas oscillate. Scale the `hpa` or `scaledobjects` type instead.
 > - **Down period with `minReplicas: 0`**: stable under a standalone HPA (the HPA stops acting while the target is at 0 replicas), but a KEDA `ScaledObject` keeps scaling the workload back up from 0, causing continuous pod churn. KEDA-managed workloads must be scaled through the `scaledobjects` type — down periods with `minReplicas: 0` pause the `ScaledObject` via the `autoscaling.keda.sh/paused` annotations, which KEDA honors without conflict.
 
 ### Resource Selection
@@ -226,8 +226,8 @@ spec:
 | `config.excludeNamespaces` | `[]string` | none | Namespaces to exclude |
 | `config.forceExcludeSystemNamespaces` | `bool` | `true` | Always exclude system namespaces |
 | `config.restoreOnDelete` | `bool` | `true` | Restore resources to original state when scaler is deleted |
-| `config.disableEvents` | `bool` | `false` | Disable Kubernetes event generation |
-| `config.deploymentTimeAnnotation` | `string` | none | Custom annotation for tracking deployment time |
+| `config.disableEvents` | `bool` | `false` | Reserved; currently unused by the controller |
+| `config.deploymentTimeAnnotation` | `string` | none | Reserved; currently unused by the controller |
 | `config.authSecret` | `string` | none | Name of Kubernetes secret for remote cluster authentication |
 
 ## Integration with ArgoCD
@@ -628,7 +628,7 @@ kubectl get k8s my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].s
 1. **Start with Dry-Run**: Test your configuration with `dryRun: true` before applying changes to production
 2. **Use Label Selectors**: Organize resources with labels like `auto-scale: enabled` for easier management
 3. **Set Minimum Replicas**: Use `minReplicas: 1` instead of `0` for critical services to maintain availability
-4. **Configure Grace Periods**: Allow time for graceful shutdowns with appropriate `gracePeriod` values
+4. **Grace Periods**: `gracePeriod` is parsed but currently has no scaling effect
 5. **Enable RestoreOnDelete**: Keep `config.restoreOnDelete: true` (default) to avoid leaving resources in unexpected states
 6. **Namespace Isolation**: Use specific namespaces to avoid accidentally scaling production resources
 7. **Monitor Status**: Regularly check the status field for failed operations and adjust configuration
@@ -636,6 +636,19 @@ kubectl get k8s my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].s
 9. **Consider Time Zones**: Always specify the correct timezone for your schedule
 10. **Resource Exclusions**: Use `config.excludeNamespaces` or label selectors to protect critical resources
 11. **KEDA-Managed Workloads**: Scale KEDA `ScaledObjects` through the `scaledobjects` type — targeting the underlying Deployment directly causes replica thrashing
+
+## Replica restoration compatibility
+
+New scaling operations record original replica bounds in a versioned annotation payload that
+preserves the difference between an absent bound and an explicit zero. Legacy annotations are
+still readable. Legacy `kubecloudscaler.cloud/max-original-value: "0"` is ambiguous: older
+versions wrote it for both an absent maximum and an explicit zero, so an originally absent
+maximum cannot be reconstructed safely from that annotation.
+
+If a legacy resource needs the maximum to be restored as absent rather than zero, migrate it
+manually to the versioned payload before relying on restoration. Do not silently reinterpret
+the legacy zero as `nil`; HPA restoration requires a restorable maximum and returns an error
+when that maximum is absent.
 
 ## Troubleshooting
 

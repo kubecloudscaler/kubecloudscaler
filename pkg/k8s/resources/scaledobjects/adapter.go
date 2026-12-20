@@ -20,12 +20,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rs/zerolog"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/base"
 )
@@ -55,26 +53,35 @@ func (s *scaledObjectItem) SetAnnotations(annotations map[string]string) {
 // scaledObjectLister implements ResourceLister for KEDA ScaledObjects.
 type scaledObjectLister struct {
 	client dynamic.NamespaceableResourceInterface
-	logger *zerolog.Logger
 }
 
 func (l *scaledObjectLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
+	items, _, err := l.ListWithFailures(ctx, namespace, opts)
+	return items, err
+}
+
+// ListWithFailures returns valid items and conversion failures separately.
+func (l *scaledObjectLister) ListWithFailures(
+	ctx context.Context,
+	namespace string,
+	opts metaV1.ListOptions,
+) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	items := make([]base.ResourceItem, 0, len(list.Items))
+	var failures []base.ItemFailure
 	for i := range list.Items {
 		item := &list.Items[i]
 		so := &ScaledObject{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, so); err != nil {
-			if l.logger != nil {
-				l.logger.Warn().Err(err).
-					Str("namespace", namespace).
-					Str("name", item.GetName()).
-					Msg("skipping ScaledObject item due to conversion failure")
-			}
+			failures = append(failures, base.ItemFailure{
+				Namespace: item.GetNamespace(),
+				Name:      item.GetName(),
+				Err:       fmt.Errorf("convert ScaledObject %s/%s: %w", item.GetNamespace(), item.GetName(), err),
+			})
 			continue
 		}
 		items = append(items, &scaledObjectItem{
@@ -83,7 +90,7 @@ func (l *scaledObjectLister) List(ctx context.Context, namespace string, opts me
 		})
 	}
 
-	return items, nil
+	return items, failures, nil
 }
 
 // scaledObjectGetter implements ResourceGetter for KEDA ScaledObjects.
@@ -184,8 +191,6 @@ func setMinMaxReplicas(item base.ResourceItem, minReplicas, maxReplicas *int32) 
 	if !ok {
 		return
 	}
-	s.Spec.MinReplicaCount = ptr.To(ptr.Deref(minReplicas, 0))
-	if maxReplicas != nil {
-		s.Spec.MaxReplicaCount = ptr.To(*maxReplicas)
-	}
+	s.Spec.MinReplicaCount = minReplicas
+	s.Spec.MaxReplicaCount = maxReplicas
 }

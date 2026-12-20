@@ -21,10 +21,11 @@ var availableResources = []string{
 	"cnpg-clusters",
 	"altinity-clickhouse-installations",
 	"altinity-clickhouse-keeper-installations",
+	"hpa",
 }
 
-// GetAvailableResources returns a copy of the available resource types for scaling.
-// Callers cannot mutate the returned slice.
+// GetAvailableResources returns a defensive copy of the available resource types for scaling.
+// Mutations to the returned slice do not affect the backing list.
 func GetAvailableResources() []string {
 	return slices.Clone(availableResources)
 }

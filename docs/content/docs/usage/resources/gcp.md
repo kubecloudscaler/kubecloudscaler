@@ -205,7 +205,7 @@ spec:
 |-------|------|---------|-------------|
 | `dryRun` | `bool` | `false` | Preview actions without executing them |
 | `config.authSecret` | `string` | none | Name of the Kubernetes secret containing GCP credentials |
-| `config.restoreOnDelete` | `bool` | `true` | Restore resources to their original state when the scaler is deleted |
+| `config.restoreOnDelete` | `bool` | `true` | Apply `defaultPeriodType` to managed resources when the scaler is deleted; does not restore the pre-CR state |
 | `config.waitForOperation` | `bool` | `false` | Wait for GCP operations to complete before proceeding |
 | `config.defaultPeriodType` | `string` | `down` | Default state for resources outside defined periods (`up` or `down`) |
 
@@ -400,8 +400,8 @@ kubectl get gcp my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].s
 
 1. **Start with Dry-Run**: Test your configuration with `dryRun: true` before applying changes
 2. **Use Label Selectors**: Organize instances with labels for easier management
-3. **Set Grace Periods**: Allow time for graceful shutdowns with `gracePeriod`
-4. **Enable RestoreOnDelete**: Keep `config.restoreOnDelete: true` to avoid leaving resources in unexpected states
+3. **Grace Periods**: `gracePeriod` is parsed but currently has no scaling effect
+4. **Enable RestoreOnDelete**: Keep `config.restoreOnDelete: true` and set `config.defaultPeriodType` to the desired state applied during deletion
 5. **Monitor Status**: Regularly check the status field for failed operations
 6. **Regional Scope**: Specify `config.region` when possible to improve performance
 7. **Use Default Period Type**: Set `config.defaultPeriodType` to define behavior outside configured periods

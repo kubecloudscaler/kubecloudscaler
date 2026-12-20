@@ -72,9 +72,9 @@ func (nm *namespaceManager) SetNamespaceList(ctx context.Context, config *Config
 	var nsList []string
 
 	if len(config.Namespaces) > 0 {
-		nsList = config.Namespaces
+		nsList = slices.Clone(config.Namespaces)
 	} else if cached := nm.readCachedNamespaces(config.ExcludeNamespaces); cached != nil {
-		nsList = cached
+		nsList = slices.Clone(cached)
 	} else {
 		var err error
 		nsList, err = nm.refreshNamespaceCache(ctx, config.ExcludeNamespaces)

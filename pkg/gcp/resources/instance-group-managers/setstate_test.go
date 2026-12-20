@@ -189,11 +189,14 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 		})
 
 		It("scales the owning zonal MIG and reports skipped instances", func() {
+			zonalMIG := "projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a"
+			regionalMIG := "projects/p/regions/" + fakeRegion + "/instanceGroupManagers/mig-r"
 			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
-				{Name: ptr.To("vm-1"), Metadata: testutil.CreatedByMetadata("projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a")},
-				{Name: ptr.To("vm-2"), Metadata: testutil.CreatedByMetadata("projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a")},
-				{Name: ptr.To("vm-r"), Metadata: testutil.CreatedByMetadata("projects/p/regions/" + fakeRegion + "/instanceGroupManagers/mig-r")},
-				{Name: ptr.To("vm-s")},
+				{Name: ptr.To("vm-1"), Labels: map[string]string{"env": "dev"}, Metadata: testutil.CreatedByMetadata(zonalMIG)},
+				{Name: ptr.To("vm-2"), Labels: map[string]string{"env": "dev"}, Metadata: testutil.CreatedByMetadata(zonalMIG)},
+				{Name: ptr.To("vm-r"), Labels: map[string]string{"env": "dev"}, Metadata: testutil.CreatedByMetadata(regionalMIG)},
+				{Name: ptr.To("vm-s"), Labels: map[string]string{"env": "dev"}},
+				{Name: ptr.To("vm-excluded"), Labels: map[string]string{"env": "prod"}},
 			}})
 
 			success, failed, err := run()
@@ -210,7 +213,8 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 
 		It("reports when no labeled instance belongs to a zonal MIG", func() {
 			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
-				{Name: ptr.To("vm-s")},
+				{Name: ptr.To("vm-s"), Labels: map[string]string{"env": "dev"}},
+				{Name: ptr.To("vm-excluded"), Labels: map[string]string{"env": "prod"}},
 			}})
 
 			success, failed, err := run()

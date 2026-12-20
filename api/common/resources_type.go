@@ -29,7 +29,8 @@ const (
 // Resources defines the configuration for managed resources.
 type Resources struct {
 	// Types of resources
-	// K8s: deployments, statefulsets, ... (default: deployments)
+	// K8s: deployments, statefulsets, cronjobs, hpa, github-ars, scaledobjects,
+	// cnpg-clusters, altinity-clickhouse-installations, altinity-clickhouse-keeper-installations
 	// GCP: vm-instances, instance-group-managers (default: vm-instances)
 	Types []ResourceKind `json:"types,omitempty"`
 	// Names of resources to manage

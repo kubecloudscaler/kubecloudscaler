@@ -83,6 +83,48 @@ var _ = Describe("Flow Webhook Validation", func() {
 			Expect(warnings).To(BeNil())
 		})
 
+		It("should reject a GCP child without projectId", func() {
+			flow := &kubecloudscalerv1alpha3.Flow{
+				Spec: kubecloudscalerv1alpha3.FlowSpec{
+					Periods: []common.ScalerPeriod{
+						{
+							Type: common.PeriodTypeDown,
+							Name: "night",
+							Time: common.TimePeriod{
+								Recurring: &common.RecurringPeriod{
+									Days:      []common.DayOfWeek{common.DayMonday},
+									StartTime: "20:00",
+									EndTime:   "23:00",
+								},
+							},
+						},
+					},
+					Resources: kubecloudscalerv1alpha3.Resources{
+						Gcp: []kubecloudscalerv1alpha3.GcpResource{
+							{
+								Name: "gcp-child",
+								Resources: common.Resources{
+									Types: []common.ResourceKind{common.ResourceVMInstances},
+								},
+							},
+						},
+					},
+					Flows: []kubecloudscalerv1alpha3.Flows{
+						{
+							PeriodName: "night",
+							Resources: []kubecloudscalerv1alpha3.FlowResource{
+								{Name: "gcp-child", StartTimeDelay: "0m"},
+							},
+						},
+					},
+				},
+			}
+
+			_, err := validator.ValidateCreate(ctx, flow)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("projectId"))
+		})
+
 		It("should reject flow with duplicate period names", func() {
 			flow := &kubecloudscalerv1alpha3.Flow{
 				Spec: kubecloudscalerv1alpha3.FlowSpec{

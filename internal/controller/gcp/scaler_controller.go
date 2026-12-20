@@ -19,6 +19,7 @@ package gcp
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -112,10 +113,16 @@ func (r *ScalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	// Handle chain execution result with proper error classification
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return ctrl.Result{}, context.Canceled
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ctrl.Result{}, context.DeadlineExceeded
+		}
 		if service.IsCriticalError(err) {
 			rec.RecordReconcile(metrics.ControllerGcpScaler, metrics.ResultCriticalError, duration)
 			logger.Error().Err(err).Msg("critical error during reconciliation")
-			return ctrl.Result{}, client.IgnoreNotFound(err)
+			return ctrl.Result{}, err
 		}
 		if service.IsRecoverableError(err) {
 			rec.RecordReconcile(metrics.ControllerGcpScaler, metrics.ResultRecoverableError, duration)
@@ -128,7 +135,7 @@ func (r *ScalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		rec.RecordReconcile(metrics.ControllerGcpScaler, metrics.ResultUnclassifiedError, duration)
 		logger.Error().Err(err).Msg("unexpected error during reconciliation")
-		return ctrl.Result{RequeueAfter: utils.ReconcileErrorDuration}, nil
+		return ctrl.Result{}, err
 	}
 
 	// Success: record period and scaling metrics, then reconcile result

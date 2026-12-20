@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
@@ -161,11 +160,10 @@ func (h *StatusHandler) holdFinalizer(ctx *service.ReconciliationContext) error 
 }
 
 // persistStatus writes the in-memory period, the scaling results, comments, observedGeneration
-// and the Ready condition to the status subresource with a status Update (protected by the
-// fetched resourceVersion), re-fetching and retrying on 409 conflicts. The write is skipped
-// when the status is semantically unchanged, and abandoned with shared.ErrStaleGeneration when
-// the stored generation is newer than the one this reconcile observed. ctx.Scaler is not
-// replaced by the fetched copy.
+// and the Ready condition to the status subresource via an optimistic-locked merge patch,
+// re-fetching and retrying on 409 conflicts. The patch is skipped when the status is
+// semantically unchanged, and abandoned with shared.ErrStaleGeneration when the stored
+// generation is newer than the one this reconcile observed.
 func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	scaler := ctx.Scaler
 	if scaler.Status.CurrentPeriod == nil {
@@ -173,15 +171,10 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	}
 	scaler.Status.CurrentPeriod.Successful = ctx.SuccessResults
 	scaler.Status.CurrentPeriod.Failed = ctx.FailedResults
+	scaler.Status.Comments = ptr.To(comments)
 
-	// Snapshot via DeepCopy before the retry loop: re-fetching overwrites fields like
-	// Spec/SpecSHA/Type/Name that PeriodHandler wrote, and a shallow *scaler.Status.CurrentPeriod
-	// would alias the `Spec *TimePeriod` pointer and the Successful/Failed slices.
 	desiredPeriod := scaler.Status.CurrentPeriod.DeepCopy()
 
-	// observedGeneration is the generation this reconcile observed — the Fetch-time read, not
-	// a later Get inside the retry below. A newer generation there means the spec changed
-	// concurrently and this reconcile's resolved period no longer matches it.
 	generation := scaler.Generation
 	periodType := ""
 	if ctx.Period != nil {
@@ -191,37 +184,15 @@ func persistStatus(ctx *service.ReconciliationContext, comments string) error {
 	successCount := len(ctx.SuccessResults)
 	now := metav1.Now()
 
-	// Re-fetching is also how PreservePeriodTransition sees the still-persisted previous
-	// period: scaler.Status.CurrentPeriod was already overwritten in place by PeriodHandler
-	// earlier in the chain.
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &kubecloudscalerv1alpha3.Gcp{}
-		if err := ctx.Client.Get(ctx.Ctx, ctx.Request.NamespacedName, latest); err != nil {
-			return err
-		}
-
-		if latest.Generation > generation {
-			// The spec changed after this reconcile started. Publishing a status built from
-			// the generation we observed would be stale; the generation change already
-			// re-enqueues the object, so give up instead of retrying.
-			return shared.NewStaleGenerationError(generation, latest.Generation)
-		}
-
-		original := latest.Status.DeepCopy()
-
-		nextPeriod := desiredPeriod.DeepCopy()
-		shared.PreservePeriodTransition(latest.Status.CurrentPeriod, nextPeriod, now)
-		// Restore desired status onto the freshly-fetched object (preserves resourceVersion).
-		latest.Status.CurrentPeriod = nextPeriod
-		latest.Status.Comments = ptr.To(comments)
-		shared.ApplyScalerReady(&latest.Status, generation, periodType, successCount, failedCount)
-
-		if equality.Semantic.DeepEqual(*original, latest.Status) {
-			return nil
-		}
-
-		return ctx.Client.Status().Update(ctx.Ctx, latest)
-	})
+	return shared.PatchScalerStatus(ctx.Ctx, ctx.Client, ctx.Request.NamespacedName,
+		func() *kubecloudscalerv1alpha3.Gcp { return &kubecloudscalerv1alpha3.Gcp{} },
+		generation, func(status *common.ScalerStatus) {
+			nextPeriod := desiredPeriod.DeepCopy()
+			shared.PreservePeriodTransition(status.CurrentPeriod, nextPeriod, now)
+			status.CurrentPeriod = nextPeriod
+			status.Comments = ptr.To(comments)
+			shared.ApplyScalerReady(status, generation, periodType, successCount, failedCount)
+		})
 }
 
 // patchRemoveFinalizer removes ScalerFinalizer via an optimistic-locked merge patch, re-fetching

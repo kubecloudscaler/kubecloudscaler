@@ -31,7 +31,9 @@ type FlowProcessor interface {
 	ProcessFlow(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error
 }
 
-// ResourceCreator defines the interface for creating K8s and GCP resources
+// ResourceCreator defines the interface for creating K8s and GCP resources and
+// removing orphaned children only when they are controlled by the flow and absent
+// from the corresponding per-kind resource list.
 type ResourceCreator interface {
 	CreateK8sResource(
 		ctx context.Context,
@@ -47,6 +49,7 @@ type ResourceCreator interface {
 		gcpResource kubecloudscalerv1alpha3.GcpResource,
 		periodsWithDelay []types.PeriodWithDelay,
 	) error
+	DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error
 }
 
 // FlowValidator defines the interface for validating flow configurations

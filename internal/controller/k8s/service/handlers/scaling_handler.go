@@ -17,11 +17,14 @@ limitations under the License.
 package handlers
 
 import (
+	"context"
+	"errors"
 	"slices"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/k8s/service"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/utils"
+	k8sUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/resources"
 )
 
@@ -45,12 +48,16 @@ func NewScalingHandler() service.Handler {
 //   - Collects success and failure results
 //   - Always continues to next handler (errors are collected, not returned)
 func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
+	if ctx.SkipScaling {
+		return executeNext(ctx, h.next)
+	}
+
 	var (
 		recSuccess []common.ScalerStatusSuccess
 		recFailed  []common.ScalerStatusFailed
+		errs       []error
 	)
 
-	// Validate and filter the list of resources to be scaled
 	resourceList, err := h.validResourceList(ctx)
 	if err != nil {
 		ctx.Logger.Error().Err(err).Msg("unable to get valid resources")
@@ -59,55 +66,82 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 			Name:   unknownResource,
 			Reason: err.Error(),
 		})
-		ctx.SuccessResults = recSuccess
-		ctx.FailedResults = recFailed
-		// Continue to next handler despite validation error
-		if h.next != nil && !ctx.SkipRemaining {
-			return h.next.Execute(ctx)
+		errs = append(errs, err)
+	} else {
+		for _, resource := range resourceList {
+			if err := h.processResource(ctx, resource, &recSuccess, &recFailed, &errs); err != nil {
+				ctx.SuccessResults = append(ctx.SuccessResults, recSuccess...)
+				ctx.FailedResults = append(ctx.FailedResults, recFailed...)
+				return err
+			}
 		}
-		return nil
 	}
 
-	// Process each resource type and perform scaling operations
-	for _, resource := range resourceList {
-		curResource, err := resources.NewResource(ctx.Ctx, resource, ctx.ResourceConfig, ctx.Logger)
-		if err != nil {
-			ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
-			recFailed = append(recFailed, common.ScalerStatusFailed{
-				Kind:   resource,
-				Name:   unknownResource,
-				Reason: err.Error(),
-			})
-			continue
-		}
-
-		success, failed, err := curResource.SetState(ctx.Ctx)
-		if err != nil {
-			ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
-			recFailed = append(recFailed, common.ScalerStatusFailed{
-				Kind:   resource,
-				Name:   unknownResource,
-				Reason: err.Error(),
-			})
-			continue
-		}
-
-		recSuccess = append(recSuccess, success...)
-		recFailed = append(recFailed, failed...)
-	}
-
-	ctx.SuccessResults = recSuccess
-	ctx.FailedResults = recFailed
-
+	ctx.SuccessResults = append(ctx.SuccessResults, recSuccess...)
+	ctx.FailedResults = append(ctx.FailedResults, recFailed...)
 	ctx.Logger.Debug().
 		Int("success", len(recSuccess)).
 		Int("failed", len(recFailed)).
 		Strs("resources", resourceList).
 		Msg("scaling done")
 
-	// Call next handler in chain
-	if h.next != nil && !ctx.SkipRemaining {
-		return h.next.Execute(ctx)
+	if err := executeNext(ctx, h.next); err != nil {
+		return err
+	}
+	if err := contextError(errs); err != nil {
+		return err
+	}
+	if len(errs) > 0 {
+		return service.NewRecoverableError(errors.Join(errs...))
+	}
+	return nil
+}
+
+func (h *ScalingHandler) processResource(
+	ctx *service.ReconciliationContext,
+	resource string,
+	recSuccess *[]common.ScalerStatusSuccess,
+	recFailed *[]common.ScalerStatusFailed,
+	errs *[]error,
+) error {
+	curResource, err := resources.NewResource(ctx.Ctx, resource, ctx.ResourceConfig, ctx.Logger)
+	if err != nil {
+		ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
+		*recFailed = append(*recFailed, common.ScalerStatusFailed{
+			Kind:   resource,
+			Name:   unknownResource,
+			Reason: err.Error(),
+		})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		*errs = append(*errs, err)
+		return nil
+	}
+
+	success, failed, err := curResource.SetState(k8sUtils.WithDryRun(ctx.Ctx, ctx.Scaler.Spec.DryRun))
+	*recSuccess = append(*recSuccess, success...)
+	*recFailed = append(*recFailed, failed...)
+	if err != nil {
+		ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
+		*recFailed = append(*recFailed, common.ScalerStatusFailed{
+			Kind:   resource,
+			Name:   unknownResource,
+			Reason: err.Error(),
+		})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		*errs = append(*errs, err)
+	}
+	return nil
+}
+
+func contextError(errs []error) error {
+	for _, err := range errs {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 	}
 	return nil
 }

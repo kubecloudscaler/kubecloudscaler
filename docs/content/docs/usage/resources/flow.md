@@ -299,7 +299,7 @@ kubectl get gcp
 
 1. **Name your periods**: Flow resources reference periods by name in the `flows` section, so always set the `name` field on periods
 2. **Use timing delays wisely**: Start databases before applications, stop frontends before backends
-3. **Test with dry-run**: Use `dryRun: true` on individual resource configs before deploying flows
+3. **Test with dry-run**: Flow does not currently support dry-run; test `dryRun: true` on individual child K8s/Gcp scalers instead
 4. **Monitor child resources**: The Flow creates K8s and Gcp resources -- monitor their status for errors
 5. **Keep delays reasonable**: Large delays can cause resources to be out of sync for extended periods
-6. **Use RestoreOnDelete**: Enable `restoreOnDelete` on all resource configs to ensure clean cleanup
+6. **Use RestoreOnDelete**: Enable `restoreOnDelete` and set `defaultPeriodType` on child resources to control the state applied during deletion

@@ -177,6 +177,7 @@ func TestGcpConversion_BackwardRoundTrip(t *testing.T) {
 					Resources: common.Resources{
 						Types:         []common.ResourceKind{common.ResourceVMInstances},
 						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"pool": "workers"}},
+						Names:         []string{"vm-a", "vm-b"},
 					},
 					Config: v1alpha3.GcpConfig{
 						ProjectID:         "prod-project",
@@ -243,6 +244,7 @@ func TestGcpConversion_BackwardRoundTrip(t *testing.T) {
 			assert.Equal(t, tt.src.Spec.Config.DefaultPeriodType, result.Spec.Config.DefaultPeriodType)
 			assert.Equal(t, tt.src.Spec.Resources.Types, result.Spec.Resources.Types)
 			assert.Equal(t, tt.src.Spec.Resources.LabelSelector, result.Spec.Resources.LabelSelector)
+			assert.Equal(t, tt.src.Spec.Resources.Names, result.Spec.Resources.Names)
 			assert.Equal(t, tt.src.Status, result.Status)
 
 			require.Len(t, result.Spec.Periods, len(tt.src.Spec.Periods))
@@ -462,6 +464,91 @@ func TestGcpConversion_TypeAssertionError(t *testing.T) {
 	err = src.ConvertFrom(wrongHub)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "expected *kubecloudscalercloudv1alpha3.Gcp")
+}
+
+func TestGcpConversionResourceNamesRoundTripPreservesEmptyAndDoesNotMutateSource(t *testing.T) {
+	src := &v1alpha3.Gcp{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"keep": "me"}},
+		Spec:       v1alpha3.GcpSpec{Resources: common.Resources{Names: []string{}}},
+	}
+	before := src.DeepCopy()
+	intermediate := &Gcp{}
+	require.NoError(t, intermediate.ConvertFrom(src))
+	assert.Equal(t, before, src)
+
+	result := &v1alpha3.Gcp{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.NotNil(t, result.Spec.Resources.Names)
+	assert.Empty(t, result.Spec.Resources.Names)
+	assert.Equal(t, "me", result.Annotations["keep"])
+}
+
+func TestGcpConversionResourceNamesClearsStaleAnnotation(t *testing.T) {
+	src := &v1alpha3.Gcp{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+			annotationResourceNames: `["old"]`,
+			"keep":                  "me",
+		}},
+	}
+	intermediate := &Gcp{}
+	require.NoError(t, intermediate.ConvertFrom(src))
+
+	result := &v1alpha3.Gcp{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Nil(t, result.Spec.Resources.Names)
+	assert.NotContains(t, result.Annotations, annotationResourceNames)
+	assert.Equal(t, "me", result.Annotations["keep"])
+}
+
+func TestGcpConversionResourceNamesDestinationReuseDoesNotRetainStaleNames(t *testing.T) {
+	intermediate := &Gcp{}
+	result := &v1alpha3.Gcp{Spec: v1alpha3.GcpSpec{Resources: common.Resources{Names: []string{"stale"}}}}
+
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Nil(t, result.Spec.Resources.Names)
+}
+
+func TestGcpConversionDestinationReuseClearsV1Alpha1OnlyFields(t *testing.T) {
+	intermediate := &Gcp{Spec: GcpSpec{
+		ExcludeResources:         []string{"stale"},
+		DeploymentTimeAnnotation: "stale",
+	}}
+	hub := &v1alpha3.Gcp{}
+
+	require.NoError(t, intermediate.ConvertFrom(hub))
+	assert.Nil(t, intermediate.Spec.ExcludeResources)
+	assert.Empty(t, intermediate.Spec.DeploymentTimeAnnotation)
+
+	hub.Spec.Resources.Types = []common.ResourceKind{common.ResourceVMInstances}
+	hub.Spec.Resources.Names = []string{"current"}
+	require.NoError(t, intermediate.ConvertFrom(hub))
+	assert.Equal(t, []string{string(common.ResourceVMInstances)}, intermediate.Spec.Resources)
+	assert.Nil(t, intermediate.Spec.ExcludeResources)
+	assert.Empty(t, intermediate.Spec.DeploymentTimeAnnotation)
+
+	result := &v1alpha3.Gcp{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Equal(t, []string{"current"}, result.Spec.Resources.Names)
+}
+
+func TestGcpConversionResourceNamesLegacyPayloads(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "JSON", value: `["a","b"]`, want: []string{"a", "b"}},
+		{name: "comma separated", value: "a,b", want: []string{"a", "b"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			intermediate := &Gcp{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				annotationResourceNames: test.value,
+			}}}
+			result := &v1alpha3.Gcp{}
+			require.NoError(t, intermediate.ConvertTo(result))
+			assert.Equal(t, test.want, result.Spec.Resources.Names)
+		})
+	}
 }
 
 func TestGcpConversion_DefaultPeriodTypeDefaultsToDown(t *testing.T) {

@@ -256,7 +256,7 @@ var _ = Describe("Deployments", func() {
 
 				success, failed, err := deployments.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("deployment"))
@@ -286,7 +286,7 @@ var _ = Describe("Deployments", func() {
 
 				success, failed, err := deployments.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("deployment"))
@@ -316,12 +316,12 @@ var _ = Describe("Deployments", func() {
 
 				success, failed, err := deployments.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("deployment"))
 				Expect(failed[0].Name).To(Equal(testDeploy))
-				Expect(failed[0].Reason).To(ContainSubstring("strconv.Atoi"))
+				Expect(failed[0].Reason).To(ContainSubstring("strconv.ParseInt"))
 			})
 		})
 
@@ -375,7 +375,7 @@ var _ = Describe("Deployments", func() {
 
 				success, failed, err := deployments.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(HaveLen(2))
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Name).To(Equal("deploy2"))

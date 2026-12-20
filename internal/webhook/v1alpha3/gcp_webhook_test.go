@@ -308,7 +308,7 @@ var _ = Describe("Gcp Webhook Validation", func() {
 								Recurring: &common.RecurringPeriod{
 									Days:      []common.DayOfWeek{common.DayMonday, common.DayFriday},
 									StartTime: "18:00",
-									EndTime:   "08:00",
+									EndTime:   "20:00",
 								},
 							},
 						},

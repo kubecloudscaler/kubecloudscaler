@@ -21,6 +21,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalerv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
@@ -100,6 +101,29 @@ var _ = Describe("K8s Webhook Validation", func() {
 			Expect(err.Error()).To(ContainSubstring("type must be 'up' or 'down'"))
 			Expect(warnings).To(BeNil())
 		})
+
+		It("should reject a period whose timezone cannot be loaded", func() {
+			k8s := &kubecloudscalerv1alpha3.K8s{
+				Spec: kubecloudscalerv1alpha3.K8sSpec{
+					Periods: []common.ScalerPeriod{
+						{
+							Type: common.PeriodTypeUp,
+							Time: common.TimePeriod{
+								Recurring: &common.RecurringPeriod{
+									Days:      []common.DayOfWeek{common.DayMonday},
+									StartTime: "09:00",
+									EndTime:   "17:00",
+									Timezone:  ptr.To("Not/A_Timezone"),
+								},
+							},
+						},
+					},
+				},
+			}
+
+			_, err := validator.ValidateCreate(ctx, k8s)
+			Expect(err).To(HaveOccurred())
+		})
 	})
 
 	Context("When validating K8s updates", func() {
@@ -130,7 +154,7 @@ var _ = Describe("K8s Webhook Validation", func() {
 								Recurring: &common.RecurringPeriod{
 									Days:      []common.DayOfWeek{common.DayMonday, common.DayFriday},
 									StartTime: "18:00",
-									EndTime:   "08:00",
+									EndTime:   "20:00",
 								},
 							},
 						},

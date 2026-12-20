@@ -138,7 +138,7 @@ func (m *ResourceMapperService) determineResourceType(
 	}
 
 	if k8sResource != nil {
-		return "k8s", k8sResource, nil, nil
+		return k8sResourceType, k8sResource, nil, nil
 	}
 
 	if gcpResource != nil {

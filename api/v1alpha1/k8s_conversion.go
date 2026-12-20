@@ -33,7 +33,8 @@ func (src *K8s) ConvertTo(dstRaw conversion.Hub) error {
 	}
 
 	// ObjectMeta
-	dst.ObjectMeta = src.ObjectMeta
+	src = src.DeepCopy()
+	dst.ObjectMeta = *src.ObjectMeta.DeepCopy()
 
 	// Spec
 	dst.Spec.DryRun = src.Spec.DryRun
@@ -55,6 +56,11 @@ func (src *K8s) ConvertTo(dstRaw conversion.Hub) error {
 	// convert fields from v1alpha1 to v1alpha3
 	dst.Spec.Resources.Types = stringsToResourceKinds(src.Spec.Resources)
 	dst.Spec.Resources.LabelSelector = src.Spec.LabelSelector
+	names, err := getResourceNamesConversionAnnotation(&dst.ObjectMeta)
+	if err != nil {
+		return err
+	}
+	dst.Spec.Resources.Names = names
 
 	// Preserve v1alpha1-only fields in annotations for round-trip safety
 	setConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources,
@@ -75,7 +81,8 @@ func (dst *K8s) ConvertFrom(srcRaw conversion.Hub) error {
 		return fmt.Errorf("expected *kubecloudscalercloudv1alpha3.K8s, got %T", srcRaw)
 	}
 	// ObjectMeta
-	dst.ObjectMeta = src.ObjectMeta
+	src = src.DeepCopy()
+	dst.ObjectMeta = *src.ObjectMeta.DeepCopy()
 
 	// Spec
 	dst.Spec.DryRun = src.Spec.DryRun
@@ -95,8 +102,12 @@ func (dst *K8s) ConvertFrom(srcRaw conversion.Hub) error {
 	// convert fields from v1alpha3 to v1alpha1
 	dst.Spec.Resources = resourceKindsToStrings(src.Spec.Resources.Types)
 	dst.Spec.LabelSelector = src.Spec.Resources.LabelSelector
+	if err := setResourceNamesConversionAnnotation(&dst.ObjectMeta, src.Spec.Resources.Names); err != nil {
+		return err
+	}
 
 	// Restore v1alpha1-only fields from annotations (round-trip preservation)
+	dst.Spec.ExcludeResources = nil
 	if v := getConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources); v != "" {
 		dst.Spec.ExcludeResources = decodeStringSlice(v)
 	}

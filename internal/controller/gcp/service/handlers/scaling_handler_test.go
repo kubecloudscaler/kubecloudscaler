@@ -112,8 +112,8 @@ var _ = Describe("ScalingHandler", func() {
 		It("should attempt to scale resources", func() {
 			err := scalingHandler.Execute(reconCtx)
 
-			// Scaling will fail without real GCP API, but handler should not crash
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 
 			// Results should be initialized (empty slices are valid)
 			// Note: Empty slices may be represented as nil in Go, which is valid
@@ -155,7 +155,8 @@ var _ = Describe("ScalingHandler", func() {
 		It("should use default resource type", func() {
 			err := scalingHandler.Execute(reconCtx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 		})
 	})
 
@@ -193,7 +194,8 @@ var _ = Describe("ScalingHandler", func() {
 		It("should attempt to scale all resource types", func() {
 			err := scalingHandler.Execute(reconCtx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 
 			// Handler should continue even if individual resources fail
 		})
@@ -233,8 +235,8 @@ var _ = Describe("ScalingHandler", func() {
 		It("should continue chain execution", func() {
 			err := scalingHandler.Execute(reconCtx)
 
-			// Handler should continue even if resource handler creation fails
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 		})
 	})
 })

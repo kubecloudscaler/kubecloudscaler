@@ -86,6 +86,20 @@ var _ = Describe("TimeCalculatorService", func() {
 			Expect(duration).To(Equal(1 * time.Hour))
 		})
 
+		It("should treat midnight-to-midnight as a full-day recurring window", func() {
+			period := &common.ScalerPeriod{
+				Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+					StartTime: "00:00",
+					EndTime:   "00:00",
+				}},
+			}
+
+			duration, err := svc.GetPeriodDuration(period)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(duration).To(Equal(24 * time.Hour))
+		})
+
 		It("should still reject end-before-start for fixed periods (full datetimes)", func() {
 			period := &common.ScalerPeriod{
 				Time: common.TimePeriod{

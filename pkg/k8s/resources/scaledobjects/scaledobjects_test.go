@@ -300,7 +300,7 @@ var _ = Describe("ScaledObjects", func() {
 
 			success, failed, err := manager.SetState(ctx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Name).To(Equal("so-bad"))
@@ -316,7 +316,7 @@ var _ = Describe("ScaledObjects", func() {
 
 			success, failed, err := manager.SetState(ctx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Name).To(Equal("so-update"))

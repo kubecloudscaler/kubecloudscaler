@@ -23,6 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/config"
 	"github.com/kubecloudscaler/kubecloudscaler/internal/controller/gcp/service"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
@@ -75,7 +76,8 @@ func withClientCloser(fn clientCloser) AuthHandlerOption {
 //   - Populate GCPClient and Secret in context
 //
 // Error Handling:
-//   - Secret not found: Critical error (stops chain)
+//   - Secret fetch failure: Recoverable error normally; during deletion, record the
+//     failure and skip scaling while status/finalizer handling continues
 //   - Client creation failure: Critical error (stops chain)
 type AuthHandler struct {
 	next              service.Handler
@@ -119,7 +121,7 @@ func (h *AuthHandler) Execute(ctx *service.ReconciliationContext) error {
 
 		if err := ctx.Client.Get(ctx.Ctx, namespacedSecret, secret); err != nil {
 			ctx.Logger.Error().Err(err).Msg("unable to fetch authentication secret")
-			return service.NewCriticalError(fmt.Errorf("fetch authentication secret: %w", err))
+			return h.authFailure(ctx, fmt.Errorf("fetch authentication secret: %w", err))
 		}
 		ctx.Secret = secret
 		key = cacheKey{namespace: secretNamespace, name: *scaler.Spec.Config.AuthSecret}
@@ -150,6 +152,25 @@ func (h *AuthHandler) Execute(ctx *service.ReconciliationContext) error {
 		return h.next.Execute(ctx)
 	}
 	return nil
+}
+
+func (h *AuthHandler) authFailure(ctx *service.ReconciliationContext, err error) error {
+	if ctx.Ctx != nil && ctx.Ctx.Err() != nil {
+		return ctx.Ctx.Err()
+	}
+	if ctx.ShouldFinalize {
+		ctx.SkipScaling = true
+		ctx.FailedResults = append(ctx.FailedResults, common.ScalerStatusFailed{
+			Kind:   "auth",
+			Name:   "auth-secret",
+			Reason: err.Error(),
+		})
+		if h.next != nil && !ctx.SkipRemaining {
+			return h.next.Execute(ctx)
+		}
+		return nil
+	}
+	return service.NewRecoverableError(err)
 }
 
 // SetNext sets the next handler in the chain.

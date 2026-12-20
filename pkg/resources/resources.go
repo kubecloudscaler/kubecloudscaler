@@ -15,15 +15,16 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/cronjobs"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/deployments"
 	ars "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/github_autoscalingrunnersets"
+	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/hpa"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/scaledobjects"
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/statefulsets"
-	// "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/horizontalpodautoscalers"
 )
 
 // NewResource creates a new resource instance based on the resource type name.
 // The ctx is propagated for cancellation and timeout; pass the reconciliation context when available.
 func NewResource(ctx context.Context, resourceName string, config Config, logger *zerolog.Logger) (Resource, error) {
 	ctx = logger.With().Str("resource-type", resourceName).Logger().WithContext(ctx)
+	resourceName = canonicalResourceName(resourceName)
 
 	switch resourceName {
 	case string(common.ResourceDeployments):
@@ -32,6 +33,8 @@ func NewResource(ctx context.Context, resourceName string, config Config, logger
 		return newStatefulSetsResource(ctx, config)
 	case string(common.ResourceCronJobs):
 		return newCronJobsResource(ctx, config)
+	case string(common.ResourceHPA):
+		return newHPAResource(ctx, config)
 	case string(common.ResourceVMInstances):
 		return newVMInstancesResource(ctx, config)
 	case string(common.ResourceInstanceGroupManagers):
@@ -83,6 +86,18 @@ func newCronJobsResource(ctx context.Context, config Config) (Resource, error) {
 	resource, err := cronjobs.New(ctx, config.K8s)
 	if err != nil {
 		return nil, fmt.Errorf("error creating cronjobs resource: %w", err)
+	}
+	return resource, nil
+}
+
+// newHPAResource creates a new HPA resource
+func newHPAResource(ctx context.Context, config Config) (Resource, error) {
+	if config.K8s == nil {
+		return nil, fmt.Errorf("K8s config is required for hpa resource")
+	}
+	resource, err := hpa.New(ctx, config.K8s)
+	if err != nil {
+		return nil, fmt.Errorf("error creating hpa resource: %w", err)
 	}
 	return resource, nil
 }
