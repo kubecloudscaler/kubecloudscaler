@@ -6,80 +6,70 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-const extraValues = "extraVolumes: []\nextraVolumeMounts: []\n"
-
-const extraVolumeMounts = `        {{- with .Values.extraVolumeMounts }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-`
-
-const extraVolumes = `      {{- with .Values.extraVolumes }}
-      {{- toYaml . | nindent 6 }}
-      {{- end }}
-`
+type insertion struct {
+	present string // skip when the file already contains this
+	anchor  string // insert snippet next to this text
+	before  bool   // insert before anchor instead of after
+	snippet string
+}
 
 func main() {
+	log.SetFlags(0)
+	log.SetPrefix("helm-extra-volumes: ")
 	chartDir := "helm"
 	if len(os.Args) > 1 {
 		chartDir = os.Args[1]
 	}
-	if err := patchValues(filepath.Join(chartDir, "values.yaml")); err != nil {
-		fatal(err)
+	if err := patch(filepath.Join(chartDir, "values.yaml"), insertion{
+		present: "\nextraVolumes:",
+		anchor:  "kubernetesClusterDomain:",
+		before:  true,
+		snippet: "extraVolumes: []\nextraVolumeMounts: []\n",
+	}); err != nil {
+		log.Fatal(err)
 	}
-	if err := patchDeployment(filepath.Join(chartDir, "templates", "deployment.yaml")); err != nil {
-		fatal(err)
+	if err := patch(filepath.Join(chartDir, "templates", "deployment.yaml"), insertion{
+		present: ".Values.extraVolumeMounts",
+		anchor:  "          name: webhook-certs\n          readOnly: true\n",
+		snippet: withValues("extraVolumeMounts", 8),
+	}, insertion{
+		present: ".Values.extraVolumes",
+		anchor:  "          secretName: webhook-server-cert\n",
+		snippet: withValues("extraVolumes", 6),
+	}); err != nil {
+		log.Fatal(err)
 	}
 }
 
-func patchValues(path string) error {
+func withValues(key string, indent int) string {
+	pad := strings.Repeat(" ", indent)
+	return fmt.Sprintf("%[1]s{{- with .Values.%[2]s }}\n%[1]s{{- toYaml . | nindent %[3]d }}\n%[1]s{{- end }}\n", pad, key, indent)
+}
+
+func patch(path string, inserts ...insertion) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	text := string(data)
-	if strings.Contains(text, "\nextraVolumes:") || strings.HasPrefix(text, "extraVolumes:") {
-		return nil
-	}
-	const marker = "kubernetesClusterDomain:"
-	if !strings.Contains(text, marker) {
-		return fmt.Errorf("%s: missing %s", path, marker)
-	}
-	text = strings.Replace(text, marker, extraValues+marker, 1)
-	return os.WriteFile(path, []byte(text), 0o644)
-}
-
-func patchDeployment(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	text := string(data)
-	if !strings.Contains(text, ".Values.extraVolumeMounts") {
-		const mount = `          name: webhook-certs
-          readOnly: true
-`
-		if !strings.Contains(text, mount) {
-			return fmt.Errorf("%s: missing webhook volumeMounts", path)
+	for _, in := range inserts {
+		if strings.Contains("\n"+text, in.present) {
+			continue
 		}
-		text = strings.Replace(text, mount, mount+extraVolumeMounts, 1)
-	}
-	if !strings.Contains(text, ".Values.extraVolumes") {
-		const volume = `          secretName: webhook-server-cert
-`
-		if !strings.Contains(text, volume) {
-			return fmt.Errorf("%s: missing webhook volumes", path)
+		if !strings.Contains(text, in.anchor) {
+			return fmt.Errorf("%s: missing anchor %q", path, in.anchor)
 		}
-		text = strings.Replace(text, volume, volume+extraVolumes, 1)
+		replacement := in.anchor + in.snippet
+		if in.before {
+			replacement = in.snippet + in.anchor
+		}
+		text = strings.Replace(text, in.anchor, replacement, 1)
 	}
 	return os.WriteFile(path, []byte(text), 0o644)
-}
-
-func fatal(err error) {
-	fmt.Fprintf(os.Stderr, "helm-extra-volumes: %v\n", err)
-	os.Exit(1)
 }
