@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.3](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.2...v1.13.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **period:** keep back-to-back windows contiguous ([#364](https://github.com/kubecloudscaler/kubecloudscaler/issues/364)) ([ad1099a](https://github.com/kubecloudscaler/kubecloudscaler/commit/ad1099a96986f7e41785532034fa247c554d69b3))
+
 ## [1.13.2](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.1...v1.13.2) (2026-12-20)
 
 
