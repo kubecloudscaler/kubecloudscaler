@@ -106,7 +106,7 @@ var _ = Describe("Integration Tests", func() {
 			// Add min/max annotations
 			min := int32(2)
 			max := int32(10)
-			annotations = annotationMgr.AddMinMaxAnnotations(annotations, period, &min, &max)
+			annotations = annotationMgr.AddMinMaxAnnotations(annotations, period, &min, max)
 			Expect(annotations).To(HaveKeyWithValue(utils.AnnotationsPrefix+"/"+utils.AnnotationsMinOrigValue, "2"))
 			Expect(annotations).To(HaveKeyWithValue(utils.AnnotationsPrefix+"/"+utils.AnnotationsMaxOrigValue, "10"))
 
@@ -115,8 +115,7 @@ var _ = Describe("Integration Tests", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(isRestored).To(BeFalse())
 			Expect(*restoredMin).To(Equal(int32(2)))
-			Expect(restoredMax).ToNot(BeNil())
-			Expect(*restoredMax).To(Equal(int32(10)))
+			Expect(restoredMax).To(Equal(int32(10)))
 			Expect(cleanedAnnotations).ToNot(HaveKey(utils.AnnotationsPrefix + "/" + utils.AnnotationsMinOrigValue))
 			Expect(cleanedAnnotations).ToNot(HaveKey(utils.AnnotationsPrefix + "/" + utils.AnnotationsMaxOrigValue))
 		})

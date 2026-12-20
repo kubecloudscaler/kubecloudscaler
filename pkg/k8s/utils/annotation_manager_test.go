@@ -126,7 +126,7 @@ var _ = Describe("AnnotationManager", func() {
 			min := int32(2)
 			max := int32(10)
 
-			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, &min, &max)
+			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, &min, max)
 
 			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMinOrigValue, "2"))
 			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMaxOrigValue, "10"))
@@ -141,7 +141,7 @@ var _ = Describe("AnnotationManager", func() {
 			min := int32(2)
 			max := int32(10)
 
-			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, &min, &max)
+			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, &min, max)
 
 			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMinOrigValue, "existing"))
 			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMaxOrigValue, "existing"))
@@ -151,20 +151,10 @@ var _ = Describe("AnnotationManager", func() {
 			annotations := make(map[string]string)
 			max := int32(10)
 
-			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, nil, &max)
+			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, nil, max)
 
 			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMinOrigValue, "0"))
 			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMaxOrigValue, "10"))
-		})
-
-		It("should preserve an absent max instead of storing zero", func() {
-			annotations := make(map[string]string)
-			min := int32(2)
-
-			result := annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, &min, nil)
-
-			Expect(result).To(HaveKeyWithValue(AnnotationsPrefix+"/"+AnnotationsMinOrigValue, "2"))
-			Expect(result).ToNot(HaveKey(AnnotationsPrefix + "/" + AnnotationsMaxOrigValue))
 		})
 	})
 
@@ -180,8 +170,7 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(isRestored).To(BeFalse())
 			Expect(*min).To(Equal(int32(5)))
-			Expect(max).ToNot(BeNil())
-			Expect(*max).To(Equal(int32(20)))
+			Expect(max).To(Equal(int32(20)))
 			Expect(result).ToNot(HaveKey(AnnotationsPrefix + "/" + AnnotationsMinOrigValue))
 			Expect(result).ToNot(HaveKey(AnnotationsPrefix + "/" + AnnotationsMaxOrigValue))
 		})
@@ -194,7 +183,7 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(isRestored).To(BeTrue())
 			Expect(*min).To(Equal(int32(0)))
-			Expect(max).To(BeNil())
+			Expect(max).To(Equal(int32(0)))
 			Expect(result).To(BeEmpty())
 		})
 
@@ -208,7 +197,7 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(isRestored).To(BeFalse())
 			Expect(min).To(BeNil())
-			Expect(max).To(BeNil())
+			Expect(max).To(Equal(int32(0)))
 		})
 
 		It("should return error for invalid max value", func() {
@@ -221,20 +210,33 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(isRestored).To(BeFalse())
 			Expect(min).To(BeNil())
-			Expect(max).To(BeNil())
+			Expect(max).To(Equal(int32(0)))
+		})
+	})
+
+	Context("Optional bounds annotations", func() {
+		It("preserves an absent max across repeated scaling", func() {
+			am := NewAnnotationManager().(OptionalBoundsAnnotationManager)
+			annotations := am.AddMinMaxBounds(nil, mockPeriod, ptr.To(int32(2)), nil)
+			annotations = am.AddMinMaxBounds(annotations, mockPeriod, ptr.To(int32(0)), ptr.To(int32(5)))
+
+			restored, _, err := am.RestoreMinMaxBounds(annotations)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(restored.Restored).To(BeFalse())
+			Expect(*restored.Min).To(Equal(int32(2)))
+			Expect(restored.MaxPresent).To(BeFalse())
+			Expect(restored.Max).To(BeNil())
 		})
 
-		It("should restore an absent max as nil", func() {
-			annotations := make(map[string]string)
-			min := int32(2)
-			annotations = annotationMgr.AddMinMaxAnnotations(annotations, mockPeriod, &min, nil)
+		It("distinguishes an explicit zero from an absent min", func() {
+			am := NewAnnotationManager().(OptionalBoundsAnnotationManager)
+			annotations := am.AddMinMaxBounds(nil, mockPeriod, nil, ptr.To(int32(0)))
 
-			isRestored, restoredMin, restoredMax, _, err := annotationMgr.RestoreMinMaxAnnotations(annotations)
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(isRestored).To(BeFalse())
-			Expect(*restoredMin).To(Equal(int32(2)))
-			Expect(restoredMax).To(BeNil())
+			restored, _, err := am.RestoreMinMaxBounds(annotations)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(restored.MinPresent).To(BeFalse())
+			Expect(restored.MaxPresent).To(BeTrue())
+			Expect(*restored.Max).To(Equal(int32(0)))
 		})
 	})
 

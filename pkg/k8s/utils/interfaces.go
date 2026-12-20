@@ -58,11 +58,13 @@ type NamespaceManager interface {
 }
 
 // AnnotationManager defines the interface for managing annotations on Kubernetes resources
+//
+//nolint:revive // Mock implementation in mocks.go intentionally duplicates this interface structure, max parameter is clearer
 type AnnotationManager interface {
 	AddAnnotations(annotations map[string]string, period *periodPkg.Period) map[string]string
 	RemoveAnnotations(annotations map[string]string) map[string]string
-	AddMinMaxAnnotations(annot map[string]string, curPeriod *periodPkg.Period, minReplicas *int32, maxReplicas *int32) map[string]string
-	RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, *int32, map[string]string, error)
+	AddMinMaxAnnotations(annot map[string]string, curPeriod *periodPkg.Period, minReplicas *int32, max int32) map[string]string
+	RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, int32, map[string]string, error)
 	AddBoolAnnotations(annot map[string]string, curPeriod *periodPkg.Period, value bool) map[string]string
 	RestoreBoolAnnotations(annot map[string]string) (bool, *bool, map[string]string, error)
 	AddIntAnnotations(annot map[string]string, curPeriod *periodPkg.Period, value *int32) map[string]string

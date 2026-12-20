@@ -113,13 +113,22 @@ func (s *IntReplicasStrategy) ApplyScaling(
 	return false, nil
 }
 
+// RequiredMaxReplicas marks resources whose max replica field is required.
+type RequiredMaxReplicas interface {
+	RequiresMaxReplicas() bool
+}
+
+// MinMaxReplicasGetterWithError gets bounds and reports conversion or validation failures.
+type MinMaxReplicasGetterWithError func(ResourceItem) (*int32, *int32, error)
+
 // MinMaxReplicasStrategy handles scaling for resources with min/max replicas (HPA, ARS).
 type MinMaxReplicasStrategy struct {
-	kind              string
-	getMinMaxReplicas func(ResourceItem) (*int32, *int32)
-	setMinMaxReplicas func(ResourceItem, *int32, *int32)
-	logger            *zerolog.Logger
-	annotationMgr     utils.AnnotationManager
+	kind                       string
+	getMinMaxReplicas          func(ResourceItem) (*int32, *int32)
+	getMinMaxReplicasWithError MinMaxReplicasGetterWithError
+	setMinMaxReplicas          func(ResourceItem, *int32, *int32)
+	logger                     *zerolog.Logger
+	annotationMgr              utils.AnnotationManager
 }
 
 // NewMinMaxReplicasStrategy creates a new MinMaxReplicasStrategy.
@@ -139,9 +148,63 @@ func NewMinMaxReplicasStrategy(
 	}
 }
 
+// NewMinMaxReplicasStrategyWithErrorGetter creates a strategy with checked bound conversion.
+func NewMinMaxReplicasStrategyWithErrorGetter(
+	kind string,
+	get MinMaxReplicasGetterWithError,
+	set func(ResourceItem, *int32, *int32),
+	logger *zerolog.Logger,
+	annotationMgr utils.AnnotationManager,
+) *MinMaxReplicasStrategy {
+	return &MinMaxReplicasStrategy{
+		kind:                       kind,
+		getMinMaxReplicasWithError: get,
+		setMinMaxReplicas:          set,
+		logger:                     logger,
+		annotationMgr:              annotationMgr,
+	}
+}
+
 // GetKind returns the resource kind.
 func (s *MinMaxReplicasStrategy) GetKind() string {
 	return s.kind
+}
+
+func (s *MinMaxReplicasStrategy) getBounds(resource ResourceItem) (*int32, *int32, error) {
+	if s.getMinMaxReplicasWithError != nil {
+		return s.getMinMaxReplicasWithError(resource)
+	}
+	minReplicas, maxReplicas := s.getMinMaxReplicas(resource)
+	return minReplicas, maxReplicas, nil
+}
+
+func addMinMaxAnnotations(
+	annotationMgr utils.AnnotationManager,
+	annot map[string]string,
+	period *periodPkg.Period,
+	minReplicas, maxReplicas *int32,
+) map[string]string {
+	if optional, ok := annotationMgr.(utils.OptionalBoundsAnnotationManager); ok {
+		return optional.AddMinMaxBounds(annot, period, minReplicas, maxReplicas)
+	}
+	return annotationMgr.AddMinMaxAnnotations(annot, period, minReplicas, ptr.Deref(maxReplicas, 0))
+}
+
+func restoreMinMaxAnnotations(
+	annotationMgr utils.AnnotationManager,
+	annot map[string]string,
+) (utils.BoundsRestore, map[string]string, error) {
+	if optional, ok := annotationMgr.(utils.OptionalBoundsAnnotationManager); ok {
+		return optional.RestoreMinMaxBounds(annot)
+	}
+	restored, min, max, cleaned, err := annotationMgr.RestoreMinMaxAnnotations(annot)
+	if err != nil {
+		return utils.BoundsRestore{}, annot, err
+	}
+	if restored {
+		return utils.BoundsRestore{Restored: true}, cleaned, nil
+	}
+	return utils.BoundsRestore{Min: min, Max: &max, MinPresent: true, MaxPresent: true}, cleaned, nil
 }
 
 // ApplyScaling applies scaling logic for min/max replicas.
@@ -153,8 +216,12 @@ func (s *MinMaxReplicasStrategy) ApplyScaling(
 ) (bool, error) {
 	switch periodType {
 	case periodTypeDown, "up":
-		minReplicas, maxReplicas := s.getMinMaxReplicas(resource)
-		resource.SetAnnotations(s.annotationMgr.AddMinMaxAnnotations(
+		minReplicas, maxReplicas, err := s.getBounds(resource)
+		if err != nil {
+			return false, err
+		}
+		resource.SetAnnotations(addMinMaxAnnotations(
+			s.annotationMgr,
 			resource.GetAnnotations(),
 			period,
 			minReplicas,
@@ -163,16 +230,18 @@ func (s *MinMaxReplicasStrategy) ApplyScaling(
 		s.setMinMaxReplicas(resource, ptr.To(period.MinReplicas), ptr.To(period.MaxReplicas))
 
 	default:
-		isAlreadyRestored, minReplicas, maxReplicas, annotations, err := s.annotationMgr.RestoreMinMaxAnnotations(resource.GetAnnotations())
+		restored, annotations, err := restoreMinMaxAnnotations(s.annotationMgr, resource.GetAnnotations())
 		if err != nil {
 			return false, err
 		}
-
-		if isAlreadyRestored {
+		if restored.Restored {
 			return true, nil
 		}
+		if required, ok := resource.(RequiredMaxReplicas); ok && required.RequiresMaxReplicas() && !restored.MaxPresent {
+			return false, fmt.Errorf("%s %s/%s: original max replicas is required but absent", s.kind, resource.GetNamespace(), resource.GetName())
+		}
 
-		s.setMinMaxReplicas(resource, minReplicas, maxReplicas)
+		s.setMinMaxReplicas(resource, restored.Min, restored.Max)
 		resource.SetAnnotations(annotations)
 	}
 
@@ -323,7 +392,8 @@ func (s *KedaPauseStrategy) ApplyScaling(
 // applyKedaPause adds KEDA pause annotations to the ScaledObject.
 func (s *KedaPauseStrategy) applyKedaPause(resource ResourceItem, period *periodPkg.Period) (bool, error) {
 	minReplicas, maxReplicas := s.getMinMaxReplicas(resource)
-	resource.SetAnnotations(s.annotationMgr.AddMinMaxAnnotations(
+	resource.SetAnnotations(addMinMaxAnnotations(
+		s.annotationMgr,
 		resource.GetAnnotations(),
 		period,
 		minReplicas,
@@ -343,7 +413,8 @@ func (s *KedaPauseStrategy) applyKedaPause(resource ResourceItem, period *period
 // or a change from pause to min/max scaling correctly unpauses the ScaledObject.
 func (s *KedaPauseStrategy) applyMinMaxScaling(resource ResourceItem, period *periodPkg.Period) (bool, error) {
 	minReplicas, maxReplicas := s.getMinMaxReplicas(resource)
-	annotations := s.annotationMgr.AddMinMaxAnnotations(
+	annotations := addMinMaxAnnotations(
+		s.annotationMgr,
 		resource.GetAnnotations(),
 		period,
 		minReplicas,
@@ -359,12 +430,12 @@ func (s *KedaPauseStrategy) applyMinMaxScaling(resource ResourceItem, period *pe
 
 // restore removes KEDA pause annotations and restores original min/max values.
 func (s *KedaPauseStrategy) restore(resource ResourceItem) (bool, error) {
-	isAlreadyRestored, minReplicas, maxReplicas, annotations, err := s.annotationMgr.RestoreMinMaxAnnotations(resource.GetAnnotations())
+	restored, annotations, err := restoreMinMaxAnnotations(s.annotationMgr, resource.GetAnnotations())
 	if err != nil {
 		return false, err
 	}
 
-	if isAlreadyRestored {
+	if restored.Restored {
 		return true, nil
 	}
 
@@ -372,7 +443,7 @@ func (s *KedaPauseStrategy) restore(resource ResourceItem) (bool, error) {
 	delete(annotations, KedaPausedAnnotation)
 	delete(annotations, KedaPausedReplicasAnnotation)
 
-	s.setMinMaxReplicas(resource, minReplicas, maxReplicas)
+	s.setMinMaxReplicas(resource, restored.Min, restored.Max)
 	resource.SetAnnotations(annotations)
 
 	return false, nil

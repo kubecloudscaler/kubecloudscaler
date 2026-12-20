@@ -67,11 +67,13 @@ func (am *annotationManager) RemoveAnnotations(annotations map[string]string) ma
 }
 
 // AddMinMaxAnnotations adds annotations for minimum and maximum replicas.
+//
+//nolint:revive,gocritic // maxReplicas parameter name is clearer than renaming to avoid builtin 'max'
 func (am *annotationManager) AddMinMaxAnnotations(
 	annot map[string]string,
 	curPeriod *periodPkg.Period,
 	minReplicas *int32,
-	maxReplicas *int32,
+	max int32,
 ) map[string]string {
 	annotations := am.AddAnnotations(annot, curPeriod)
 
@@ -81,8 +83,8 @@ func (am *annotationManager) AddMinMaxAnnotations(
 	}
 
 	_, isExists = annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue]
-	if !isExists && maxReplicas != nil {
-		annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue] = strconv.FormatInt(int64(*maxReplicas), 10)
+	if !isExists {
+		annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue] = fmt.Sprintf("%d", max)
 	}
 
 	return annotations
@@ -91,10 +93,10 @@ func (am *annotationManager) AddMinMaxAnnotations(
 // RestoreMinMaxAnnotations restores min/max values from annotations
 //
 
-func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, *int32, map[string]string, error) {
+func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, int32, map[string]string, error) {
 	var (
-		minAsInt      int
-		maxReplicas   *int32
+		minAsInt      int64
+		maxAsInt      int64
 		err           error
 		isMinRestored bool
 		isMaxRestored bool
@@ -102,9 +104,9 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 
 	rep, isExists := annot[AnnotationsPrefix+"/"+AnnotationsMinOrigValue]
 	if isExists {
-		minAsInt, err = strconv.Atoi(rep)
+		minAsInt, err = strconv.ParseInt(rep, 10, 32)
 		if err != nil {
-			return false, nil, nil, annot, fmt.Errorf("error parsing min value: %w", err)
+			return false, nil, 0, annot, fmt.Errorf("error parsing min value: %w", err)
 		}
 	} else {
 		isMinRestored = true
@@ -112,12 +114,10 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 
 	rep, isExists = annot[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue]
 	if isExists {
-		maxAsInt, parseErr := strconv.Atoi(rep)
-		if parseErr != nil {
-			return false, nil, nil, annot, fmt.Errorf("error parsing max value: %w", parseErr)
+		maxAsInt, err = strconv.ParseInt(rep, 10, 32)
+		if err != nil {
+			return false, nil, 0, annot, fmt.Errorf("error parsing max value: %w", err)
 		}
-		//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
-		maxReplicas = ptr.To(int32(maxAsInt))
 	} else {
 		isMaxRestored = true
 	}
@@ -125,8 +125,7 @@ func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (
 	isRestored := isMinRestored && isMaxRestored
 	annot = am.RemoveAnnotations(annot)
 
-	//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
-	return isRestored, ptr.To(int32(minAsInt)), maxReplicas, annot, nil
+	return isRestored, ptr.To(int32(minAsInt)), int32(maxAsInt), annot, nil
 }
 
 // AddBoolAnnotations adds bool annotation with original value
@@ -183,14 +182,14 @@ func (am *annotationManager) AddIntAnnotations(annot map[string]string, curPerio
 
 func (am *annotationManager) RestoreIntAnnotations(annot map[string]string) (bool, *int32, map[string]string, error) {
 	var (
-		repAsInt   int
+		repAsInt   int64
 		err        error
 		isRestored bool
 	)
 
 	rep, isExists := annot[AnnotationsPrefix+"/"+AnnotationsOrigValue]
 	if isExists {
-		repAsInt, err = strconv.Atoi(rep)
+		repAsInt, err = strconv.ParseInt(rep, 10, 32)
 		if err != nil {
 			// Return false: the annotation exists but is corrupted, restoration has not happened.
 			return false, nil, annot, fmt.Errorf("error parsing int value: %w", err)
@@ -201,6 +200,5 @@ func (am *annotationManager) RestoreIntAnnotations(annot map[string]string) (boo
 
 	annot = am.RemoveAnnotations(annot)
 
-	//nolint:gosec // G109: int32 conversion is safe for replica count values which are bounded
 	return isRestored, ptr.To(int32(repAsInt)), annot, nil
 }

@@ -18,6 +18,7 @@ package base
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -999,6 +1000,44 @@ func TestAltinityStopStrategy_Lifecycle(t *testing.T) {
 		assert.False(t, gotHasStop)
 		assert.Equal(t, map[string]string{stopForeignK: stopForeignV}, item.GetAnnotations())
 	})
+}
+
+type requiredMaxResource struct{ *mockResourceItem }
+
+func (requiredMaxResource) RequiresMaxReplicas() bool { return true }
+
+func TestMinMaxStrategyReturnsErrorForMissingRequiredMax(t *testing.T) {
+	am := utils.NewAnnotationManager()
+	optional := am.(utils.OptionalBoundsAnnotationManager)
+	annotations := optional.AddMinMaxBounds(nil, newTestPeriod(), ptr.To(int32(1)), nil)
+	resource := &requiredMaxResource{&mockResourceItem{
+		name: "hpa", namespace: "default", annotations: annotations,
+	}}
+	strategy := NewMinMaxReplicasStrategy(
+		"hpa",
+		func(ResourceItem) (*int32, *int32) { return ptr.To(int32(0)), ptr.To(int32(5)) },
+		func(ResourceItem, *int32, *int32) {},
+		testLogger(),
+		am,
+	)
+
+	restored, err := strategy.ApplyScaling(context.Background(), resource, "restore", nil)
+	require.Error(t, err)
+	assert.False(t, restored)
+}
+
+func TestMinMaxStrategyErrorGetterRejectsOutOfRange(t *testing.T) {
+	expected := errors.New("out of range")
+	strategy := NewMinMaxReplicasStrategyWithErrorGetter(
+		"ars",
+		func(ResourceItem) (*int32, *int32, error) { return nil, nil, expected },
+		func(ResourceItem, *int32, *int32) {},
+		testLogger(),
+		utils.NewAnnotationManager(),
+	)
+
+	_, err := strategy.ApplyScaling(context.Background(), &mockResourceItem{}, "down", newTestPeriod())
+	require.ErrorIs(t, err, expected)
 }
 
 func TestAltinityStopStrategy_NotStopFieldItem(t *testing.T) {
