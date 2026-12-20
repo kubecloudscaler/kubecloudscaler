@@ -39,8 +39,85 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 		})
 	}
 
-	foundNames := make(map[string]bool, len(filteredInstances))
+	failed = c.appendMissingNames(failed, filteredInstances)
+
+	if len(filteredInstances) == 0 {
+		return c.appendEmptySelectionSuccess(success), failed, nil
+	}
+
+	desiredState := c.getDesiredState()
 	for _, instance := range filteredInstances {
+		instanceSuccess, instanceFailed := c.processInstance(ctx, instance, desiredState)
+		success = append(success, instanceSuccess...)
+		failed = append(failed, instanceFailed...)
+	}
+
+	return success, failed, nil
+}
+
+func (c *VMInstances) processInstance(
+	ctx context.Context,
+	instance *computepb.Instance,
+	desiredState string,
+) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed) {
+	status := common.ScalerStatusSuccess{Kind: computeInstanceKind, Name: instance.GetName()}
+	if gcpUtils.IsInstanceMIGManaged(instance) {
+		if c.Logger != nil {
+			c.Logger.Warn().
+				Str("instance", instance.GetName()).
+				Msg("skipping MIG-managed instance; use instance-group-managers resource type")
+		}
+		return nil, []common.ScalerStatusFailed{{
+			Kind: computeInstanceKind,
+			Name: instance.GetName(),
+			Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type " +
+				"(zonal MIGs only; regional MIGs are not supported)",
+		}}
+	}
+	if gcpUtils.IsInstanceTransitioning(instance) {
+		return nil, []common.ScalerStatusFailed{{
+			Kind:   computeInstanceKind,
+			Name:   instance.GetName(),
+			Reason: "instance is in transitional state",
+		}}
+	}
+	if c.isInstanceInDesiredState(instance, desiredState) {
+		status.Comment = "Instance is already in the desired state"
+		return []common.ScalerStatusSuccess{status}, nil
+	}
+	if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
+		status.Comment = "Dry run mode"
+		return []common.ScalerStatusSuccess{status}, nil
+	}
+	if err := c.applyInstanceState(ctx, instance, desiredState); err != nil {
+		return nil, []common.ScalerStatusFailed{{
+			Kind:   computeInstanceKind,
+			Name:   instance.GetName(),
+			Reason: err.Error(),
+		}}
+	}
+	return []common.ScalerStatusSuccess{status}, nil
+}
+
+func (c *VMInstances) appendEmptySelectionSuccess(
+	success []common.ScalerStatusSuccess,
+) []common.ScalerStatusSuccess {
+	if len(c.Config.Names) > 0 {
+		return success
+	}
+	return append(success, common.ScalerStatusSuccess{
+		Kind:    computeInstanceKind,
+		Name:    "",
+		Comment: "No instances found with the label selector",
+	})
+}
+
+func (c *VMInstances) appendMissingNames(
+	failed []common.ScalerStatusFailed,
+	instances []*computepb.Instance,
+) []common.ScalerStatusFailed {
+	foundNames := make(map[string]bool, len(instances))
+	for _, instance := range instances {
 		foundNames[instance.GetName()] = true
 	}
 	for _, name := range c.Config.Names {
@@ -48,86 +125,11 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 			failed = append(failed, common.ScalerStatusFailed{
 				Kind:   computeInstanceKind,
 				Name:   name,
-				Reason: fmt.Sprintf("instance %q not found in project %s region %s or excluded by label selector", name, c.Config.ProjectID, c.Config.Region),
+				Reason: fmt.Sprintf("instance %q not found or excluded by label selector", name),
 			})
 		}
 	}
-
-	if len(filteredInstances) == 0 {
-		if len(c.Config.Names) == 0 {
-			success = append(success, common.ScalerStatusSuccess{
-				Kind:    computeInstanceKind,
-				Name:    "",
-				Comment: "No instances found with the label selector",
-			})
-		}
-		return success, failed, nil
-	}
-
-	// Process each instance
-	for _, instance := range filteredInstances {
-		status := common.ScalerStatusSuccess{
-			Kind: computeInstanceKind,
-			Name: instance.GetName(),
-		}
-
-		// Skip MIG-managed instances — instances.stop fights the autohealer (currentAction → RECREATING).
-		// They are reported as failed so the CR does not look healthy while the VM is not scaled.
-		if gcpUtils.IsInstanceMIGManaged(instance) {
-			failed = append(failed, common.ScalerStatusFailed{
-				Kind: computeInstanceKind,
-				Name: instance.GetName(),
-				Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type " +
-					"(zonal MIGs only; regional MIGs are not supported)",
-			})
-			if c.Logger != nil {
-				c.Logger.Warn().
-					Str("instance", instance.GetName()).
-					Msg("skipping MIG-managed instance; use instance-group-managers resource type")
-			}
-			continue
-		}
-
-		// Transitional instances are not yet in the desired state. Record them as failed so a
-		// later noaction skip cannot freeze an incomplete restore.
-		if gcpUtils.IsInstanceTransitioning(instance) {
-			failed = append(failed, common.ScalerStatusFailed{
-				Kind:   computeInstanceKind,
-				Name:   instance.GetName(),
-				Reason: "instance is in transitional state",
-			})
-			continue
-		}
-
-		// Determine the desired state based on the period
-		desiredState := c.getDesiredState()
-
-		if c.isInstanceInDesiredState(instance, desiredState) {
-			status.Comment = "Instance is already in the desired state"
-			success = append(success, status)
-			continue
-		}
-
-		if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
-			status.Comment = "Dry run mode"
-			success = append(success, status)
-			continue
-		}
-
-		// Apply the state change
-		if err := c.applyInstanceState(ctx, instance, desiredState); err != nil {
-			failed = append(failed, common.ScalerStatusFailed{
-				Kind:   computeInstanceKind,
-				Name:   instance.GetName(),
-				Reason: err.Error(),
-			})
-			continue
-		}
-
-		success = append(success, status)
-	}
-
-	return success, failed, nil
+	return failed
 }
 
 // getDesiredState determines the desired state based on the current period.

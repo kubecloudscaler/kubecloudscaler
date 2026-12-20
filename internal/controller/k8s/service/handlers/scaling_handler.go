@@ -49,10 +49,7 @@ func NewScalingHandler() service.Handler {
 //   - Always continues to next handler (errors are collected, not returned)
 func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 	if ctx.SkipScaling {
-		if h.next != nil && !ctx.SkipRemaining {
-			return h.next.Execute(ctx)
-		}
-		return nil
+		return executeNext(ctx, h.next)
 	}
 
 	var (
@@ -72,34 +69,10 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 		errs = append(errs, err)
 	} else {
 		for _, resource := range resourceList {
-			curResource, err := resources.NewResource(ctx.Ctx, resource, ctx.ResourceConfig, ctx.Logger)
-			if err != nil {
-				ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
-				recFailed = append(recFailed, common.ScalerStatusFailed{
-					Kind:   resource,
-					Name:   unknownResource,
-					Reason: err.Error(),
-				})
-				errs = append(errs, err)
-				continue
-			}
-
-			success, failed, err := curResource.SetState(k8sUtils.WithDryRun(ctx.Ctx, ctx.Scaler.Spec.DryRun))
-			recSuccess = append(recSuccess, success...)
-			recFailed = append(recFailed, failed...)
-			if err != nil {
-				ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
-				recFailed = append(recFailed, common.ScalerStatusFailed{
-					Kind:   resource,
-					Name:   unknownResource,
-					Reason: err.Error(),
-				})
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					ctx.SuccessResults = recSuccess
-					ctx.FailedResults = append(ctx.FailedResults, recFailed...)
-					return err
-				}
-				errs = append(errs, err)
+			if err := h.processResource(ctx, resource, &recSuccess, &recFailed, &errs); err != nil {
+				ctx.SuccessResults = recSuccess
+				ctx.FailedResults = append(ctx.FailedResults, recFailed...)
+				return err
 			}
 		}
 	}
@@ -112,13 +85,48 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 		Strs("resources", resourceList).
 		Msg("scaling done")
 
-	if h.next != nil && !ctx.SkipRemaining {
-		if err := h.next.Execute(ctx); err != nil {
-			return err
-		}
+	if err := executeNext(ctx, h.next); err != nil {
+		return err
 	}
 	if len(errs) > 0 {
 		return service.NewRecoverableError(errors.Join(errs...))
+	}
+	return nil
+}
+
+func (h *ScalingHandler) processResource(
+	ctx *service.ReconciliationContext,
+	resource string,
+	recSuccess *[]common.ScalerStatusSuccess,
+	recFailed *[]common.ScalerStatusFailed,
+	errs *[]error,
+) error {
+	curResource, err := resources.NewResource(ctx.Ctx, resource, ctx.ResourceConfig, ctx.Logger)
+	if err != nil {
+		ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
+		*recFailed = append(*recFailed, common.ScalerStatusFailed{
+			Kind:   resource,
+			Name:   unknownResource,
+			Reason: err.Error(),
+		})
+		*errs = append(*errs, err)
+		return nil
+	}
+
+	success, failed, err := curResource.SetState(k8sUtils.WithDryRun(ctx.Ctx, ctx.Scaler.Spec.DryRun))
+	*recSuccess = append(*recSuccess, success...)
+	*recFailed = append(*recFailed, failed...)
+	if err != nil {
+		ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
+		*recFailed = append(*recFailed, common.ScalerStatusFailed{
+			Kind:   resource,
+			Name:   unknownResource,
+			Reason: err.Error(),
+		})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		*errs = append(*errs, err)
 	}
 	return nil
 }

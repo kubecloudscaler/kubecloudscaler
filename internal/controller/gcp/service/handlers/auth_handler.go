@@ -76,7 +76,8 @@ func withClientCloser(fn clientCloser) AuthHandlerOption {
 //   - Populate GCPClient and Secret in context
 //
 // Error Handling:
-//   - Secret not found: Recoverable error, or continue the chain while deleting
+//   - Secret fetch failure: Recoverable error normally; during deletion, record the
+//     failure and skip scaling while status/finalizer handling continues
 //   - Client creation failure: Critical error (stops chain)
 type AuthHandler struct {
 	next              service.Handler

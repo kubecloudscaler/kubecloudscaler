@@ -50,7 +50,8 @@ type GcpSpec struct {
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`
-	// Restore on delete
+	// RestoreOnDelete applies defaultPeriodType to managed resources when the CR is deleted.
+	// It does not restore the pre-CR state.
 	RestoreOnDelete bool `json:"restoreOnDelete,omitempty"`
 	// Wait for operation to complete
 	WaitForOperation bool `json:"waitForOperation,omitempty"`

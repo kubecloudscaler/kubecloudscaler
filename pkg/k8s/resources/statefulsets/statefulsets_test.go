@@ -258,7 +258,7 @@ var _ = Describe("StatefulSets", func() {
 
 				success, failed, err := statefulsets.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("statefulset"))
@@ -288,7 +288,7 @@ var _ = Describe("StatefulSets", func() {
 
 				success, failed, err := statefulsets.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("statefulset"))
@@ -318,12 +318,12 @@ var _ = Describe("StatefulSets", func() {
 
 				success, failed, err := statefulsets.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("statefulset"))
 				Expect(failed[0].Name).To(Equal(testStatefulSet))
-				Expect(failed[0].Reason).To(ContainSubstring("strconv.Atoi"))
+				Expect(failed[0].Reason).To(ContainSubstring("strconv.ParseInt"))
 			})
 		})
 
@@ -377,7 +377,7 @@ var _ = Describe("StatefulSets", func() {
 
 				success, failed, err := statefulsets.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(HaveLen(2))
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Name).To(Equal("statefulset2"))

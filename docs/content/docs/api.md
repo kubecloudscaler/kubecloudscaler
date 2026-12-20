@@ -58,7 +58,7 @@ _Appears in:_
 | `endTime` _string_ |   |   | Pattern: `^([0-1]?[0-9]\|2[0-3]):[0-5][0-9]$` |
 | `timezone` _string_ |   |   |   |
 | `once` _boolean_ | Run once at StartTime |   |   |
-| `gracePeriod` _string_ | GracePeriod is parsed but not applied by the controller. |   | Pattern: `^\d*s$` |
+| `gracePeriod` _string_ | Grace period in seconds; parsed but currently has no scaling effect. |   | Pattern: `^\d*s$` |
 | `reverse` _boolean_ | Reverse the period |   |   |
 
 
@@ -76,7 +76,7 @@ _Appears in:_
 | `endTime` _string_ |   |   | Pattern: `^\d\{4\}-(0?[1-9]\|1[0,1,2])-(0?[1-9]\|[12][0-9]\|3[01])` |
 | `timezone` _string_ |   |   |   |
 | `once` _boolean_ | Run once at StartTime |   |   |
-| `gracePeriod` _string_ | Grace period in seconds for deployments before scaling down. Parsed but not applied by the controller. |   | Pattern: `^\d*s$` |
+| `gracePeriod` _string_ | Grace period in seconds; parsed but currently has no scaling effect. |   | Pattern: `^\d*s$` |
 | `reverse` _boolean_ | Reverse the period |   |   |
 
 
@@ -161,7 +161,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `types` _[common.ResourceKind](#commonresourcekind) array_ | Types of resources K8s: deployments, statefulsets, ... (default: deployments) GCP: vm-instances, instance-group-managers (default: vm-instances) |   |   |
+| `types` _[common.ResourceKind](#commonresourcekind) array_ | Types of resources K8s: deployments, statefulsets, cronjobs, hpa, github-ars, scaledobjects, cnpg-clusters, altinity-clickhouse-installations, altinity-clickhouse-keeper-installations GCP: vm-instances, instance-group-managers (default: vm-instances) |   |   |
 | `names` _string array_ | Names of resources to manage |   |   |
 | `labelSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#labelselector-v1-meta)_ | Labels selectors |   |   |
 

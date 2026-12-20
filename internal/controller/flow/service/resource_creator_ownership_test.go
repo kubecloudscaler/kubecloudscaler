@@ -53,13 +53,19 @@ func TestDeleteOrphanedChildrenRequiresOwnershipAndSeparatesKinds(t *testing.T) 
 		Name: "unowned", Labels: map[string]string{"flow": "flow-a", "resource": "gone"},
 	}}
 	foreign := &kubecloudscalerv1alpha3.K8s{ObjectMeta: metav1.ObjectMeta{
-		Name: "foreign", Labels: map[string]string{"flow": "flow-a", "resource": "gone"}, OwnerReferences: []metav1.OwnerReference{foreignOwner},
+		Name:            "foreign",
+		Labels:          map[string]string{"flow": "flow-a", "resource": "gone"},
+		OwnerReferences: []metav1.OwnerReference{foreignOwner},
 	}}
 	oldKind := &kubecloudscalerv1alpha3.K8s{ObjectMeta: metav1.ObjectMeta{
-		Name: "flow-a-shared", Labels: map[string]string{"flow": "flow-a", "resource": "shared"}, OwnerReferences: []metav1.OwnerReference{owner},
+		Name:            "flow-a-shared",
+		Labels:          map[string]string{"flow": "flow-a", "resource": "shared"},
+		OwnerReferences: []metav1.OwnerReference{owner},
 	}}
 	currentKind := &kubecloudscalerv1alpha3.Gcp{ObjectMeta: metav1.ObjectMeta{
-		Name: "flow-a-shared-gcp", Labels: map[string]string{"flow": "flow-a", "resource": "shared"}, OwnerReferences: []metav1.OwnerReference{owner},
+		Name:            "flow-a-shared-gcp",
+		Labels:          map[string]string{"flow": "flow-a", "resource": "shared"},
+		OwnerReferences: []metav1.OwnerReference{owner},
 	}}
 
 	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ownedKeep, ownedOrphan, unowned, foreign, oldKind, currentKind).Build()
@@ -70,8 +76,12 @@ func TestDeleteOrphanedChildrenRequiresOwnershipAndSeparatesKinds(t *testing.T) 
 	for _, name := range []string{"flow-a-keep", "unowned", "foreign"} {
 		assert.NoError(t, client.Get(context.Background(), types.NamespacedName{Name: name}, &kubecloudscalerv1alpha3.K8s{}), name)
 	}
-	assert.True(t, apierrors.IsNotFound(client.Get(context.Background(), types.NamespacedName{Name: "flow-a-gone"}, &kubecloudscalerv1alpha3.K8s{})))
-	assert.True(t, apierrors.IsNotFound(client.Get(context.Background(), types.NamespacedName{Name: "flow-a-shared"}, &kubecloudscalerv1alpha3.K8s{})))
+	assert.True(t, apierrors.IsNotFound(client.Get(
+		context.Background(), types.NamespacedName{Name: "flow-a-gone"}, &kubecloudscalerv1alpha3.K8s{},
+	)))
+	assert.True(t, apierrors.IsNotFound(client.Get(
+		context.Background(), types.NamespacedName{Name: "flow-a-shared"}, &kubecloudscalerv1alpha3.K8s{},
+	)))
 	assert.NoError(t, client.Get(context.Background(), types.NamespacedName{Name: "flow-a-shared-gcp"}, &kubecloudscalerv1alpha3.Gcp{}))
 }
 

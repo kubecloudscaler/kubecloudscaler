@@ -197,14 +197,14 @@ func restoreMinMaxAnnotations(
 	if optional, ok := annotationMgr.(utils.OptionalBoundsAnnotationManager); ok {
 		return optional.RestoreMinMaxBounds(annot)
 	}
-	restored, min, max, cleaned, err := annotationMgr.RestoreMinMaxAnnotations(annot)
+	restored, minReplicas, maxReplicas, cleaned, err := annotationMgr.RestoreMinMaxAnnotations(annot)
 	if err != nil {
 		return utils.BoundsRestore{}, annot, err
 	}
 	if restored {
 		return utils.BoundsRestore{Restored: true}, cleaned, nil
 	}
-	return utils.BoundsRestore{Min: min, Max: &max, MinPresent: true, MaxPresent: true}, cleaned, nil
+	return utils.BoundsRestore{Min: minReplicas, Max: &maxReplicas, MinPresent: true, MaxPresent: true}, cleaned, nil
 }
 
 // ApplyScaling applies scaling logic for min/max replicas.
@@ -238,7 +238,10 @@ func (s *MinMaxReplicasStrategy) ApplyScaling(
 			return true, nil
 		}
 		if required, ok := resource.(RequiredMaxReplicas); ok && required.RequiresMaxReplicas() && !restored.MaxPresent {
-			return false, fmt.Errorf("%s %s/%s: original max replicas is required but absent", s.kind, resource.GetNamespace(), resource.GetName())
+			return false, fmt.Errorf(
+				"%s %s/%s: original max replicas is required but absent",
+				s.kind, resource.GetNamespace(), resource.GetName(),
+			)
 		}
 
 		s.setMinMaxReplicas(resource, restored.Min, restored.Max)

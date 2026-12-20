@@ -94,6 +94,8 @@ func NewAuthHandler(nsResolver config.NamespaceResolver, opts ...AuthHandlerOpti
 //   - If AuthSecret specified: Fetches secret, creates K8s client with secret
 //   - If no AuthSecret: Creates K8s client with default credentials
 //   - On success: Sets ctx.K8sClient, ctx.DynamicClient, ctx.Secret
+//   - On secret fetch failure: Returns a recoverable error normally; during deletion,
+//     records the failure and skips scaling while status/finalizer handling continues
 func (h *AuthHandler) Execute(ctx *service.ReconciliationContext) error {
 	var secret *corev1.Secret
 	var key cacheKey // zero value = default in-cluster credentials

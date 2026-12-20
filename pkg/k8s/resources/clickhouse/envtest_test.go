@@ -270,7 +270,7 @@ var _ = Describe("Altinity CRDs 0.27.4 [envtest]", Ordered, ContinueOnFailure, f
 	)
 
 	Context("AC17 the object changes between read and patch", func() {
-		processStale := func(ns string, stale *unstructured.Unstructured) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed) {
+		processStale := func(ns string, stale *unstructured.Unstructured) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 			item := &stopItem{obj: stale.DeepCopy(), read: stale.DeepCopy()}
 			processor := base.NewProcessor(
 				&staleLister{item: item},
@@ -281,8 +281,7 @@ var _ = Describe("Altinity CRDs 0.27.4 [envtest]", Ordered, ContinueOnFailure, f
 				&log.Logger,
 			)
 			success, failed, err := processor.ProcessResources(c.ctx)
-			Expect(err).ToNot(HaveOccurred())
-			return success, failed
+			return success, failed, err
 		}
 
 		rawPatch := func(ns, name, patch string) {
@@ -296,7 +295,8 @@ var _ = Describe("Altinity CRDs 0.27.4 [envtest]", Ordered, ContinueOnFailure, f
 			stale := c.get(envCHI, ns, "race-labels")
 			rawPatch(ns, "race-labels", `{"metadata":{"labels":{"changed":"by-someone"}}}`)
 
-			success, failed := processStale(ns, stale)
+			success, failed, err := processStale(ns, stale)
+			Expect(err).ToNot(HaveOccurred())
 
 			Expect(failed).To(BeEmpty())
 			Expect(success).To(ConsistOf(common.ScalerStatusSuccess{Kind: "clickhouseinstallation", Name: "race-labels", Namespace: ns}))
@@ -314,7 +314,8 @@ var _ = Describe("Altinity CRDs 0.27.4 [envtest]", Ordered, ContinueOnFailure, f
 			stale := c.get(envCHI, ns, "race-stop")
 			rawPatch(ns, "race-stop", `{"spec":{"stop":"no"}}`)
 
-			success, failed := processStale(ns, stale)
+			success, failed, err := processStale(ns, stale)
+			Expect(err).To(HaveOccurred())
 
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))

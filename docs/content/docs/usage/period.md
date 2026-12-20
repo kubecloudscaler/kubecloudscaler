@@ -54,7 +54,7 @@ Recurring periods repeat on a daily basis according to specified days and times.
 | `timezone` | No | IANA timezone (e.g., `Europe/Paris`) |
 | `once` | No | Only scale on period transition |
 | `reverse` | No | Invert the period (active outside the time range) |
-| `gracePeriod` | No | Duration before scaling (e.g., `60s`) |
+| `gracePeriod` | No | Parsed but currently has no scaling effect |
 
 ### Fixed Periods
 
@@ -70,7 +70,7 @@ Fixed periods occur at specific dates and times, useful for one-time events or m
 | `timezone` | No | IANA timezone (e.g., `Europe/Paris`) |
 | `once` | No | Only scale on period transition |
 | `reverse` | No | Invert the period |
-| `gracePeriod` | No | Duration before scaling (e.g., `120s`) |
+| `gracePeriod` | No | Parsed but currently has no scaling effect |
 
 ## Configuration Examples
 

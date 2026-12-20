@@ -70,7 +70,11 @@ func (l *runnerSetLister) List(ctx context.Context, namespace string, opts metaV
 }
 
 // ListWithFailures returns valid items and conversion failures separately.
-func (l *runnerSetLister) ListWithFailures(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, []base.ItemFailure, error) {
+func (l *runnerSetLister) ListWithFailures(
+	ctx context.Context,
+	namespace string,
+	opts metaV1.ListOptions,
+) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
 		return nil, nil, err
@@ -162,12 +166,6 @@ func (u *runnerSetUpdater) Update(
 		AutoscalingRunnerSet: runnerSet,
 		unstructured:         updated,
 	}, nil
-}
-
-// getMinMaxReplicas returns the min and max replicas from an autoscaling runner set.
-func getMinMaxReplicas(item base.ResourceItem) (*int32, *int32) {
-	minReplicas, maxReplicas, _ := getMinMaxReplicasWithError(item)
-	return minReplicas, maxReplicas
 }
 
 // getMinMaxReplicasWithError returns bounds and rejects values outside int32 range.

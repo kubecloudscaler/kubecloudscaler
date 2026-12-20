@@ -61,10 +61,7 @@ func NewPeriodHandler() service.Handler {
 // It validates periods and determines the current active period.
 func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	if ctx.SkipScaling {
-		if h.next != nil && !ctx.SkipRemaining {
-			return h.next.Execute(ctx)
-		}
-		return nil
+		return executeNext(ctx, h.next)
 	}
 	scaler := ctx.Scaler
 
@@ -149,8 +146,12 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	}
 
 	ctx.Logger.Info().Str("period", period.Name).Str("type", string(period.Type)).Msg("active period set")
-	if h.next != nil && !ctx.SkipRemaining {
-		return h.next.Execute(ctx)
+	return executeNext(ctx, h.next)
+}
+
+func executeNext(ctx *service.ReconciliationContext, next service.Handler) error {
+	if next != nil && !ctx.SkipRemaining {
+		return next.Execute(ctx)
 	}
 	return nil
 }

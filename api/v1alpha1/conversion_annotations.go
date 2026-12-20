@@ -26,14 +26,15 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 )
 
-// Annotation keys for preserving v1alpha1-specific fields during conversion round-trips.
-// Fields that exist in v1alpha1 but not in v1alpha3 (or vice versa) are stored as
-// annotations on the hub (v1alpha3) object so they survive the round trip.
+// Annotation keys for preserving fields during conversion round-trips.
+// Conversion writes annotations to the destination object; v1alpha1-only fields and
+// resource names are preserved without mutating the source object.
 const (
 	annotationPrefix                      = "kubecloudscaler.cloud/conversion-v1alpha1-"
 	annotationExcludeResources            = annotationPrefix + "excludeResources"
 	annotationResourceNames               = annotationPrefix + "resourceNames"
 	annotationResourceNamesV2             = annotationPrefix + "resourceNamesV2"
+	resourceNamesPayloadVersion           = 2
 	annotationGCPDeploymentTimeAnnotation = annotationPrefix + "gcp-deploymentTimeAnnotation"
 	annotationGCPDefaultPeriodType        = annotationPrefix + "gcp-defaultPeriodType"
 )
@@ -113,7 +114,7 @@ func setResourceNamesConversionAnnotation(meta *metav1.ObjectMeta, names []strin
 		meta.Annotations = make(map[string]string)
 	}
 
-	payload := resourceNamesPayload{Version: 2, Present: true, Names: cloneStrings(names)}
+	payload := resourceNamesPayload{Version: resourceNamesPayloadVersion, Present: true, Names: cloneStrings(names)}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encode resource names: %w", err)
@@ -140,7 +141,7 @@ func getResourceNamesConversionAnnotation(meta *metav1.ObjectMeta) ([]string, er
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 			return nil, fmt.Errorf("decode resource names: %w", err)
 		}
-		if payload.Version != 2 {
+		if payload.Version != resourceNamesPayloadVersion {
 			return nil, fmt.Errorf("unsupported resource names payload version %d", payload.Version)
 		}
 		if !payload.Present {

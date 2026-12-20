@@ -142,7 +142,7 @@ var _ = Describe("Cronjobs", func() {
 			It("should return error for scaling up", func() {
 				success, failed, err := cronjobs.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("cronjob"))
@@ -239,7 +239,7 @@ var _ = Describe("Cronjobs", func() {
 
 				success, failed, err := cronjobs.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("cronjob"))
@@ -269,7 +269,7 @@ var _ = Describe("Cronjobs", func() {
 
 				success, failed, err := cronjobs.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("cronjob"))
@@ -299,7 +299,7 @@ var _ = Describe("Cronjobs", func() {
 
 				success, failed, err := cronjobs.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("cronjob"))
@@ -357,7 +357,7 @@ var _ = Describe("Cronjobs", func() {
 
 				success, failed, err := cronjobs.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(HaveLen(2))
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Name).To(Equal("cronjob2"))

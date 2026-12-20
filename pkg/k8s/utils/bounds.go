@@ -7,7 +7,10 @@ import (
 	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
-const originalBoundsV2Annotation = AnnotationsPrefix + "/original-bounds-v2"
+const (
+	originalBoundsV2Annotation = AnnotationsPrefix + "/original-bounds-v2"
+	originalBoundsVersion      = 2
+)
 
 // BoundsRestore describes original replica bounds and whether restoration is complete.
 type BoundsRestore struct {
@@ -46,7 +49,7 @@ func (am *annotationManager) AddMinMaxBounds(
 	}
 
 	payload := originalBoundsPayload{
-		Version:    2,
+		Version:    originalBoundsVersion,
 		MinPresent: minReplicas != nil,
 		Min:        cloneInt32(minReplicas),
 		MaxPresent: maxReplicas != nil,
@@ -74,29 +77,20 @@ func (am *annotationManager) AddMinMaxBounds(
 }
 
 // RestoreMinMaxBounds restores presence-aware bounds or falls back to legacy annotations.
+// Restored reports whether no restore action is needed. MinPresent and MaxPresent
+// distinguish absent fields from explicit zero values; nil values mean absent fields.
 func (am *annotationManager) RestoreMinMaxBounds(annot map[string]string) (BoundsRestore, map[string]string, error) {
 	raw, exists := annot[originalBoundsV2Annotation]
 	if !exists {
-		restored, min, max, cleaned, err := am.RestoreMinMaxAnnotations(annot)
-		if err != nil {
-			return BoundsRestore{}, annot, err
-		}
-		if restored {
-			return BoundsRestore{Restored: true}, cleaned, nil
-		}
-		return BoundsRestore{Min: min, Max: &max, MinPresent: true, MaxPresent: true}, cleaned, nil
+		return am.restoreLegacyBounds(annot)
 	}
 
 	var payload originalBoundsPayload
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return BoundsRestore{}, annot, fmt.Errorf("decode original bounds: %w", err)
 	}
-	if payload.Version != 2 {
-		return BoundsRestore{}, annot, fmt.Errorf("unsupported original bounds version %d", payload.Version)
-	}
-	if (payload.MinPresent && payload.Min == nil) || (!payload.MinPresent && payload.Min != nil) ||
-		(payload.MaxPresent && payload.Max == nil) || (!payload.MaxPresent && payload.Max != nil) {
-		return BoundsRestore{}, annot, fmt.Errorf("invalid original bounds presence and values")
+	if err := validateOriginalBoundsPayload(payload); err != nil {
+		return BoundsRestore{}, annot, err
 	}
 
 	return BoundsRestore{
@@ -105,6 +99,28 @@ func (am *annotationManager) RestoreMinMaxBounds(annot map[string]string) (Bound
 		MinPresent: payload.MinPresent,
 		MaxPresent: payload.MaxPresent,
 	}, am.RemoveAnnotations(annot), nil
+}
+
+func (am *annotationManager) restoreLegacyBounds(annot map[string]string) (BoundsRestore, map[string]string, error) {
+	restored, minReplicas, maxReplicas, cleaned, err := am.RestoreMinMaxAnnotations(annot)
+	if err != nil {
+		return BoundsRestore{}, annot, err
+	}
+	if restored {
+		return BoundsRestore{Restored: true}, cleaned, nil
+	}
+	return BoundsRestore{Min: minReplicas, Max: &maxReplicas, MinPresent: true, MaxPresent: true}, cleaned, nil
+}
+
+func validateOriginalBoundsPayload(payload originalBoundsPayload) error {
+	if payload.Version != originalBoundsVersion {
+		return fmt.Errorf("unsupported original bounds version %d", payload.Version)
+	}
+	if (payload.MinPresent && payload.Min == nil) || (!payload.MinPresent && payload.Min != nil) ||
+		(payload.MaxPresent && payload.Max == nil) || (!payload.MaxPresent && payload.Max != nil) {
+		return fmt.Errorf("invalid original bounds presence and values")
+	}
+	return nil
 }
 
 func hasLegacyOriginalBounds(annotations map[string]string) bool {

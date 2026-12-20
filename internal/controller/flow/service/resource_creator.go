@@ -135,8 +135,8 @@ func (c *ResourceCreatorService) persistFlowChildResource(
 	return nil
 }
 
-// DeleteOrphanedChildren removes child K8s and Gcp scalers owned by the flow whose resource
-// label is no longer declared in the flow spec.
+// DeleteOrphanedChildren removes K8s and Gcp scalers controlled by the flow whose
+// resource label is no longer declared in the corresponding per-kind flow spec.
 func (c *ResourceCreatorService) DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error {
 	wantedK8s := make(map[string]struct{}, len(flow.Spec.Resources.K8s))
 	for _, res := range flow.Spec.Resources.K8s {
@@ -241,6 +241,19 @@ func childResourceName(flowName, resourceName string) string {
 	return name[:keep] + suffix
 }
 
+func verifyDesiredOwnership(desired, current client.Object) error {
+	desiredController := metav1.GetControllerOf(desired)
+	if desiredController == nil {
+		return nil
+	}
+	currentController := metav1.GetControllerOf(current)
+	if currentController == nil || currentController.UID != desiredController.UID {
+		return fmt.Errorf("object %s is not controlled by flow %s", current.GetName(), desiredController.UID)
+	}
+	current.SetOwnerReferences(desired.GetOwnerReferences())
+	return nil
+}
+
 // createOrUpdateResource creates or updates a resource using controllerutil.CreateOrUpdate
 // to avoid TOCTOU races between Get and Update.
 func (c *ResourceCreatorService) createOrUpdateResource(ctx context.Context, obj client.Object) error {
@@ -250,12 +263,8 @@ func (c *ResourceCreatorService) createOrUpdateResource(ctx context.Context, obj
 		return fmt.Errorf("DeepCopy returned unexpected type %T", desiredObj)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, c.client, obj, func() error {
-		if desiredController := metav1.GetControllerOf(desired); desiredController != nil {
-			currentController := metav1.GetControllerOf(obj)
-			if currentController == nil || currentController.UID != desiredController.UID {
-				return fmt.Errorf("object %s is not controlled by flow %s", obj.GetName(), desiredController.UID)
-			}
-			obj.SetOwnerReferences(desired.GetOwnerReferences())
+		if err := verifyDesiredOwnership(desired, obj); err != nil {
+			return err
 		}
 
 		// After Get, obj may have been overwritten with cluster state.

@@ -226,8 +226,8 @@ spec:
 | `config.excludeNamespaces` | `[]string` | none | Namespaces to exclude |
 | `config.forceExcludeSystemNamespaces` | `bool` | `true` | Always exclude system namespaces |
 | `config.restoreOnDelete` | `bool` | `true` | Restore resources to original state when scaler is deleted |
-| `config.disableEvents` | `bool` | `false` | Disable Kubernetes event generation |
-| `config.deploymentTimeAnnotation` | `string` | none | Custom annotation for tracking deployment time |
+| `config.disableEvents` | `bool` | `false` | Reserved; currently unused by the controller |
+| `config.deploymentTimeAnnotation` | `string` | none | Reserved; currently unused by the controller |
 | `config.authSecret` | `string` | none | Name of Kubernetes secret for remote cluster authentication |
 
 ## Integration with ArgoCD
@@ -628,7 +628,7 @@ kubectl get k8s my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].s
 1. **Start with Dry-Run**: Test your configuration with `dryRun: true` before applying changes to production
 2. **Use Label Selectors**: Organize resources with labels like `auto-scale: enabled` for easier management
 3. **Set Minimum Replicas**: Use `minReplicas: 1` instead of `0` for critical services to maintain availability
-4. **Configure Grace Periods**: Allow time for graceful shutdowns with appropriate `gracePeriod` values
+4. **Grace Periods**: `gracePeriod` is parsed but currently has no scaling effect
 5. **Enable RestoreOnDelete**: Keep `config.restoreOnDelete: true` (default) to avoid leaving resources in unexpected states
 6. **Namespace Isolation**: Use specific namespaces to avoid accidentally scaling production resources
 7. **Monitor Status**: Regularly check the status field for failed operations and adjust configuration

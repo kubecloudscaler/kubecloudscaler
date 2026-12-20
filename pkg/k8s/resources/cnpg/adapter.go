@@ -61,7 +61,11 @@ func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.
 }
 
 // ListWithFailures returns valid items and conversion failures separately.
-func (l *clusterLister) ListWithFailures(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, []base.ItemFailure, error) {
+func (l *clusterLister) ListWithFailures(
+	ctx context.Context,
+	namespace string,
+	opts metaV1.ListOptions,
+) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
 		return nil, nil, err

@@ -90,7 +90,9 @@ func (am *annotationManager) AddMinMaxAnnotations(
 	return annotations
 }
 
-// RestoreMinMaxAnnotations restores min/max values from annotations
+// RestoreMinMaxAnnotations restores legacy min/max values from annotations.
+// The boolean reports whether no restoration is needed. The legacy max result is
+// an int32; absent or invalid legacy values retain their historical zero-value behavior.
 //
 
 func (am *annotationManager) RestoreMinMaxAnnotations(annot map[string]string) (bool, *int32, int32, map[string]string, error) {

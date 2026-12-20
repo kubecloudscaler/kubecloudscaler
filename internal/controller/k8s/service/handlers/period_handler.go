@@ -56,10 +56,7 @@ func NewPeriodHandler() service.Handler {
 //   - During deletion (ShouldFinalize), never skips: StatusHandler must run to restore, hold, or remove the finalizer
 func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 	if ctx.SkipScaling {
-		if h.next != nil && !ctx.SkipRemaining {
-			return h.next.Execute(ctx)
-		}
-		return nil
+		return executeNext(ctx, h.next)
 	}
 	h.configureResourceSettings(ctx)
 
@@ -84,8 +81,12 @@ func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
 
 	ctx.Logger.Info().Str("period", ctx.Period.Name).Str("type", string(ctx.Period.Type)).Msg("active period set")
 
-	if h.next != nil && !ctx.SkipRemaining {
-		return h.next.Execute(ctx)
+	return executeNext(ctx, h.next)
+}
+
+func executeNext(ctx *service.ReconciliationContext, next service.Handler) error {
+	if next != nil && !ctx.SkipRemaining {
+		return next.Execute(ctx)
 	}
 	return nil
 }

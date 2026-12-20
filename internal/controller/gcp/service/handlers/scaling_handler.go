@@ -53,10 +53,7 @@ func NewScalingHandler() service.Handler {
 // It scales GCP resources based on the current period configuration.
 func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 	if ctx.SkipScaling {
-		if h.next != nil && !ctx.SkipRemaining {
-			return h.next.Execute(ctx)
-		}
-		return nil
+		return executeNext(ctx, h.next)
 	}
 
 	var (
@@ -67,34 +64,10 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 
 	resourceList := validResourceList(ctx.Scaler)
 	for _, resource := range resourceList {
-		curResource, err := resources.NewResource(ctx.Ctx, resource, ctx.ResourceConfig, ctx.Logger)
-		if err != nil {
-			ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
-			failedResults = append(failedResults, common.ScalerStatusFailed{
-				Kind:   resource,
-				Name:   resource,
-				Reason: fmt.Sprintf("unable to get resource handler: %v", err),
-			})
-			errs = append(errs, err)
-			continue
-		}
-
-		success, failed, err := curResource.SetState(gcpUtils.WithDryRun(ctx.Ctx, ctx.Scaler.Spec.DryRun))
-		successResults = append(successResults, success...)
-		failedResults = append(failedResults, failed...)
-		if err != nil {
-			ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
-			failedResults = append(failedResults, common.ScalerStatusFailed{
-				Kind:   resource,
-				Name:   resource,
-				Reason: fmt.Sprintf("unable to set resource state: %v", err),
-			})
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				ctx.SuccessResults = successResults
-				ctx.FailedResults = append(ctx.FailedResults, failedResults...)
-				return err
-			}
-			errs = append(errs, err)
+		if err := h.processResource(ctx, resource, &successResults, &failedResults, &errs); err != nil {
+			ctx.SuccessResults = successResults
+			ctx.FailedResults = append(ctx.FailedResults, failedResults...)
+			return err
 		}
 	}
 
@@ -106,13 +79,48 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 		Strs("resources", resourceList).
 		Msg("scaling done")
 
-	if h.next != nil && !ctx.SkipRemaining {
-		if err := h.next.Execute(ctx); err != nil {
-			return err
-		}
+	if err := executeNext(ctx, h.next); err != nil {
+		return err
 	}
 	if len(errs) > 0 {
 		return service.NewRecoverableError(errors.Join(errs...))
+	}
+	return nil
+}
+
+func (h *ScalingHandler) processResource(
+	ctx *service.ReconciliationContext,
+	resource string,
+	successResults *[]common.ScalerStatusSuccess,
+	failedResults *[]common.ScalerStatusFailed,
+	errs *[]error,
+) error {
+	curResource, err := resources.NewResource(ctx.Ctx, resource, ctx.ResourceConfig, ctx.Logger)
+	if err != nil {
+		ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to get resource handler")
+		*failedResults = append(*failedResults, common.ScalerStatusFailed{
+			Kind:   resource,
+			Name:   resource,
+			Reason: fmt.Sprintf("unable to get resource handler: %v", err),
+		})
+		*errs = append(*errs, err)
+		return nil
+	}
+
+	success, failed, err := curResource.SetState(gcpUtils.WithDryRun(ctx.Ctx, ctx.Scaler.Spec.DryRun))
+	*successResults = append(*successResults, success...)
+	*failedResults = append(*failedResults, failed...)
+	if err != nil {
+		ctx.Logger.Error().Err(err).Str("resource", resource).Msg("unable to set resource state")
+		*failedResults = append(*failedResults, common.ScalerStatusFailed{
+			Kind:   resource,
+			Name:   resource,
+			Reason: fmt.Sprintf("unable to set resource state: %v", err),
+		})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		*errs = append(*errs, err)
 	}
 	return nil
 }
