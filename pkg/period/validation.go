@@ -29,18 +29,9 @@ func ValidateConfig(period *common.ScalerPeriod) error {
 	if err != nil {
 		return err
 	}
-	startTime, endTime, err := validationBounds(convertedPeriod, periodType, timeLocation)
-	if err != nil {
+	anchor := time.Date(2000, time.January, 1, 0, 0, 0, 0, timeLocation)
+	if _, _, err := periodBounds(convertedPeriod, periodType, anchor, timeLocation); err != nil {
 		return err
-	}
-	if startTime.Equal(endTime) && convertedPeriod.EndTime != midnightEndTime {
-		return ErrZeroPeriodDuration
-	}
-	if periodType == PeriodRecurringName {
-		endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds)
-	}
-	if startTime.After(endTime) {
-		return ErrStartAfterEnd
 	}
 
 	if _, err := time.ParseDuration(ptr.Deref(convertedPeriod.GracePeriod, defaultGracePeriod)); err != nil {
@@ -65,25 +56,4 @@ func validationLocation(period *common.RecurringPeriod) (*time.Location, error) 
 		return nil, fmt.Errorf("error loading timezone: %w", err)
 	}
 	return location, nil
-}
-
-func validationBounds(
-	period *common.RecurringPeriod,
-	periodType string,
-	location *time.Location,
-) (time.Time, time.Time, error) {
-	anchor := time.Date(2000, time.January, 1, 0, 0, 0, 0, location)
-	startTime, err := getTime(period.StartTime, periodType, anchor, location)
-	if err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	endTimeStr := period.EndTime
-	if endTimeStr == midnightEndTime {
-		endTimeStr = endOfDayTime
-	}
-	endTime, err := getTime(endTimeStr, periodType, anchor, location)
-	if err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	return startTime, endTime, nil
 }

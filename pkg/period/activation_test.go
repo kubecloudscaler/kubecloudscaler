@@ -162,15 +162,15 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		}),
 
 		// 12. Edge cases: exactly at start time and exactly at end time
-		// isActive uses After(start) && Before(end), so exactly at start => NOT active
+		// Recurring windows are half-open [start, next minute): start is inclusive.
 		Entry("exactly at start time (Mon 08:00:00)", testCase{
 			name:     "exactly-at-start",
 			now:      monday(8),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
-			expected: false,
+			expected: true,
 		}),
-		// End time 18:00 becomes 18:00:59; now=18:00:00 is Before(18:00:59) and After(08:00) => active
-		Entry("exactly at end time (Mon 18:00:00, endTime inclusive +59s)", testCase{
+		// End time 18:00 covers the whole 18:00 minute; now=18:00:00 is inside [08:00, 18:01).
+		Entry("exactly at end time (Mon 18:00:00, endTime inclusive of that minute)", testCase{
 			name:     "exactly-at-end",
 			now:      monday(18),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
@@ -206,12 +206,46 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			expected: false,
 		}),
 
-		// EndTime 00:00 treated as 23:59 (+59s = 23:59:59)
+		// EndTime 00:00 is treated as 23:59 plus one minute, so the window runs until the exclusive bound at midnight.
 		Entry("endTime 00:00 means end of day, active at 22:00", testCase{
 			name:     "end-midnight-active",
 			now:      monday(22),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "00:00"),
 			expected: true,
+		}),
+		Entry("endTime 00:00 still active at Mon 23:59:59.999999999", testCase{
+			name:     "end-midnight-last-instant",
+			now:      time.Date(2026, 3, 9, 23, 59, 59, 999999999, utc),
+			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "00:00"),
+			expected: true,
+		}),
+
+		// End minute is fully covered: the last nanosecond of 18:00 is active
+		Entry("active at last instant of end minute (Mon 18:00:59.999999999)", testCase{
+			name:     "end-minute-last-instant",
+			now:      time.Date(2026, 3, 9, 18, 0, 59, 999999999, utc),
+			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
+			expected: true,
+		}),
+
+		// Full-day window 00:00-00:00 covers [00:00, next midnight)
+		Entry("full-day active exactly at start (Mon 00:00:00)", testCase{
+			name:     "full-day-start",
+			now:      monday(0),
+			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "00:00", "00:00"),
+			expected: true,
+		}),
+		Entry("full-day active at last second (Mon 23:59:59.5)", testCase{
+			name:     "full-day-last-second",
+			now:      time.Date(2026, 3, 9, 23, 59, 59, 500000000, utc),
+			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "00:00", "00:00"),
+			expected: true,
+		}),
+		Entry("Monday full-day inactive at Tue 00:00:00", testCase{
+			name:     "full-day-next-day",
+			now:      tuesday(0),
+			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "00:00", "00:00"),
+			expected: false,
 		}),
 
 		// Sunday handling (index 7 mapped to 0)
@@ -286,6 +320,20 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		Entry("fixed exactly at start", testCase{
 			name:     "fixed-exactly-start",
 			now:      time.Date(2026, 3, 9, 8, 0, 0, 0, utc),
+			period:   makeFixed("2026-03-09 18:00:00"),
+			expected: false,
+		}),
+
+		// Fixed periods get no end-minute offset: end is exclusive at the exact second
+		Entry("fixed active just before end", testCase{
+			name:     "fixed-just-before-end",
+			now:      time.Date(2026, 3, 9, 17, 59, 59, 999000000, utc),
+			period:   makeFixed("2026-03-09 18:00:00"),
+			expected: true,
+		}),
+		Entry("fixed exactly at end", testCase{
+			name:     "fixed-exactly-end",
+			now:      time.Date(2026, 3, 9, 18, 0, 0, 0, utc),
 			period:   makeFixed("2026-03-09 18:00:00"),
 			expected: false,
 		}),
@@ -423,10 +471,10 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 
 	Describe("reverse as overnight workaround", func() {
 		// To achieve 22:00-07:00 effect, use reverse on 07:00-22:00
-		// reverse=true: isActive = !( After(07:00) && Before(22:00:59) )
-		// At 23:00 Mon: After(07:00)=true, Before(22:00:59)=false => normal=false => reversed=true
-		// At 02:00 Mon: After(07:00)=false => normal=false => reversed=true
-		// At 10:00 Mon: After(07:00)=true, Before(22:00:59)=true => normal=true => reversed=false
+		// reverse=true: isActive = !( !Before(07:00) && Before(22:01:00) )
+		// At 23:00 Mon: inside daytime window is false => reversed=true
+		// At 02:00 Mon: before 07:00 => normal=false => reversed=true
+		// At 10:00 Mon: inside [07:00, 22:01) => normal=true => reversed=false
 
 		DescribeTable("reverse simulates overnight",
 			func(tc testCase) {
@@ -461,6 +509,30 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 				),
 				expected: false,
 			}),
+			Entry("reverse overnight: inactive exactly at start (Mon 07:00:00)", testCase{
+				name: "reverse-overnight-exact-start",
+				now:  monday(7),
+				period: makeRecurring(
+					[]common.DayOfWeek{common.DayMonday}, "07:00", "22:00", withReverse,
+				),
+				expected: false,
+			}),
+			Entry("reverse overnight: inactive at last instant of end minute (Mon 22:00:59.999)", testCase{
+				name: "reverse-overnight-end-minute",
+				now:  time.Date(2026, 3, 9, 22, 0, 59, 999000000, utc),
+				period: makeRecurring(
+					[]common.DayOfWeek{common.DayMonday}, "07:00", "22:00", withReverse,
+				),
+				expected: false,
+			}),
+			Entry("reverse overnight: active at next-minute bound (Mon 22:01:00)", testCase{
+				name: "reverse-overnight-next-minute",
+				now:  time.Date(2026, 3, 9, 22, 1, 0, 0, utc),
+				period: makeRecurring(
+					[]common.DayOfWeek{common.DayMonday}, "07:00", "22:00", withReverse,
+				),
+				expected: true,
+			}),
 		)
 	})
 
@@ -474,10 +546,35 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			// StartTime should be 2026-03-09 08:30:00 UTC
 			Expect(result.StartTime.Hour()).To(Equal(8))
 			Expect(result.StartTime.Minute()).To(Equal(30))
-			// EndTime should be 2026-03-09 17:45:59 UTC (inclusive +59s)
+			// EndTime is the exclusive next-minute bound: 2026-03-09 17:46:00 UTC
 			Expect(result.EndTime.Hour()).To(Equal(17))
-			Expect(result.EndTime.Minute()).To(Equal(45))
-			Expect(result.EndTime.Second()).To(Equal(59))
+			Expect(result.EndTime.Minute()).To(Equal(46))
+			Expect(result.EndTime.Second()).To(Equal(0))
 		})
 	})
+
+	DescribeTable("back-to-back recurring periods stay contiguous",
+		func(firstStart, firstEnd, secondStart, secondEnd string, now time.Time, firstActive, secondActive bool) {
+			clock := fakeClock{now: now}
+			first, err := period.NewWithClock(makeRecurring([]common.DayOfWeek{common.DayAll}, firstStart, firstEnd), clock)
+			Expect(err).ToNot(HaveOccurred())
+			second, err := period.NewWithClock(makeRecurring([]common.DayOfWeek{common.DayAll}, secondStart, secondEnd), clock)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(first.IsActive).To(Equal(firstActive))
+			Expect(second.IsActive).To(Equal(secondActive))
+		},
+		Entry("evening still active at 23:59:59.0", "21:00", "23:59", "00:00", "04:59",
+			time.Date(2026, 3, 9, 23, 59, 59, 0, utc), true, false),
+		Entry("evening still active at 23:59:59.5", "21:00", "23:59", "00:00", "04:59",
+			time.Date(2026, 3, 9, 23, 59, 59, 500000000, utc), true, false),
+		Entry("night starts at 00:00:00.0", "21:00", "23:59", "00:00", "04:59",
+			time.Date(2026, 3, 10, 0, 0, 0, 0, utc), false, true),
+		Entry("night active at 00:00:00.5", "21:00", "23:59", "00:00", "04:59",
+			time.Date(2026, 3, 10, 0, 0, 0, 500000000, utc), false, true),
+		Entry("morning still active at 12:00:59.9", "08:00", "12:00", "12:01", "18:00",
+			time.Date(2026, 3, 9, 12, 0, 59, 900000000, utc), true, false),
+		Entry("afternoon starts at 12:01:00", "08:00", "12:00", "12:01", "18:00",
+			time.Date(2026, 3, 9, 12, 1, 0, 0, utc), false, true),
+	)
 })

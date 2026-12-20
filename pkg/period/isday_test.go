@@ -244,7 +244,7 @@ var _ = Describe("isDay via NewWithClock", func() {
 			Expect(result.IsActive).To(BeTrue())
 		})
 
-		It("should be active just before end time (inclusive with 59s)", func() {
+		It("should be active just before end time (inclusive of the end minute)", func() {
 			p := basePeriod([]common.DayOfWeek{common.DayAll})
 			p.Time.Recurring.StartTime = recurringDayStart
 			p.Time.Recurring.EndTime = recurringDayEnd
@@ -256,13 +256,13 @@ var _ = Describe("isDay via NewWithClock", func() {
 			Expect(result.IsActive).To(BeTrue())
 		})
 
-		It("should be inactive after end time plus 59 seconds", func() {
+		It("should be inactive at the minute after end time", func() {
 			p := basePeriod([]common.DayOfWeek{common.DayAll})
 			p.Time.Recurring.StartTime = recurringDayStart
 			p.Time.Recurring.EndTime = recurringDayEnd
 			p.Time.Recurring.Timezone = ptr.To("UTC")
 
-			// End time is 18:00 + 59s = 18:00:59; at 18:01:00 should be inactive
+			// End time 18:00 covers that minute; at 18:01:00 the window is inactive
 			clock := mockClock{now: time.Date(2024, 1, 1, 18, 1, 0, 0, time.UTC)}
 			result, err := period.NewWithClock(p, clock)
 			Expect(err).ToNot(HaveOccurred())
