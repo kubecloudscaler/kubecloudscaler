@@ -443,6 +443,44 @@ func TestK8sConversionResourceNamesDestinationReuseDoesNotRetainStaleNames(t *te
 	assert.Nil(t, result.Spec.Resources.Names)
 }
 
+func TestK8sConversionDestinationReuseClearsV1Alpha1OnlyFields(t *testing.T) {
+	intermediate := &K8s{Spec: K8sSpec{ExcludeResources: []string{"stale"}}}
+	hub := &v1alpha3.K8s{}
+
+	require.NoError(t, intermediate.ConvertFrom(hub))
+	assert.Nil(t, intermediate.Spec.ExcludeResources)
+
+	hub.Spec.Resources.Types = []common.ResourceKind{common.ResourceDeployments}
+	hub.Spec.Resources.Names = []string{"current"}
+	require.NoError(t, intermediate.ConvertFrom(hub))
+	assert.Equal(t, []string{string(common.ResourceDeployments)}, intermediate.Spec.Resources)
+	assert.Nil(t, intermediate.Spec.ExcludeResources)
+
+	result := &v1alpha3.K8s{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Equal(t, []string{"current"}, result.Spec.Resources.Names)
+}
+
+func TestK8sConversionResourceNamesLegacyPayloads(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "JSON", value: `["a","b"]`, want: []string{"a", "b"}},
+		{name: "comma separated", value: "a,b", want: []string{"a", "b"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			intermediate := &K8s{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				annotationResourceNames: test.value,
+			}}}
+			result := &v1alpha3.K8s{}
+			require.NoError(t, intermediate.ConvertTo(result))
+			assert.Equal(t, test.want, result.Spec.Resources.Names)
+		})
+	}
+}
+
 func TestK8sConversion_TypeAssertionError(t *testing.T) {
 	src := &K8s{}
 	wrongHub := &v1alpha3.Gcp{}

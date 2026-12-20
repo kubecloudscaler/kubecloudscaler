@@ -73,6 +73,14 @@ func TestAuthFailureDuringDeleteSkipsScaling(t *testing.T) {
 	require.NotPanics(t, func() { err = fetch.Execute(ctx) })
 	require.NoError(t, err)
 	assert.True(t, ctx.ShouldFinalize)
+	assert.True(t, ctx.SkipScaling)
 	require.Len(t, ctx.FailedResults, 1)
 	assert.Equal(t, "auth", ctx.FailedResults[0].Kind)
+
+	persisted := &kubecloudscalerv1alpha3.K8s{}
+	require.NoError(t, client.Get(context.Background(), types.NamespacedName{Name: "test"}, persisted))
+	assert.Contains(t, persisted.Finalizers, handlers.ScalerFinalizer)
+	require.NotNil(t, persisted.Status.CurrentPeriod)
+	require.Len(t, persisted.Status.CurrentPeriod.Failed, 1)
+	assert.Equal(t, "auth", persisted.Status.CurrentPeriod.Failed[0].Kind)
 }

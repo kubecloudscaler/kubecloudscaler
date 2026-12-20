@@ -76,7 +76,10 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 
 	desiredState := c.getDesiredState()
 	for _, t := range targets {
-		migSuccess, migFailed := c.processMIG(ctx, t, desiredState)
+		migSuccess, migFailed, err := c.processMIG(ctx, t, desiredState)
+		if err != nil {
+			return success, failed, err
+		}
 		success = append(success, migSuccess...)
 		failed = append(failed, migFailed...)
 	}
@@ -202,7 +205,7 @@ func (c *InstanceGroupManagers) processMIG(
 	ctx context.Context,
 	ref gcpUtils.MIGRef,
 	desiredState string,
-) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed) {
+) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	statusName := ref.Zone + "/" + ref.Name
 	fail := func(err error, msg string) []common.ScalerStatusFailed {
 		c.logger().Error().Err(err).Str("mig", statusName).Msg(msg)
@@ -211,7 +214,10 @@ func (c *InstanceGroupManagers) processMIG(
 
 	instances, err := c.listManagedInstances(ctx, ref)
 	if err != nil {
-		return nil, fail(err, "failed to list MIG managed instances")
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
+		return nil, fail(err, "failed to list MIG managed instances"), nil
 	}
 
 	status := common.ScalerStatusSuccess{Kind: migKind, Name: statusName}
@@ -225,7 +231,7 @@ func (c *InstanceGroupManagers) processMIG(
 				Int("transitioning", skippedTransitioning).
 				Msg("skipping MIG instances still transitioning")
 		}
-		return []common.ScalerStatusSuccess{status}, nil
+		return []common.ScalerStatusSuccess{status}, nil, nil
 	}
 
 	if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
@@ -234,15 +240,18 @@ func (c *InstanceGroupManagers) processMIG(
 			Str("mig", statusName).
 			Int("toChange", len(toChange)).
 			Msg("dry-run: would change MIG instance state")
-		return []common.ScalerStatusSuccess{status}, nil
+		return []common.ScalerStatusSuccess{status}, nil, nil
 	}
 
 	status.Comment, err = c.applyMIGState(ctx, ref, desiredState, toChange)
 	if err != nil {
-		return nil, fail(err, "failed to apply MIG state")
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
+		return nil, fail(err, "failed to apply MIG state"), nil
 	}
 
-	return []common.ScalerStatusSuccess{status}, nil
+	return []common.ScalerStatusSuccess{status}, nil, nil
 }
 
 // planMIGInstanceChanges returns instance URLs that need a state change and how many were skipped

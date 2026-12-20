@@ -637,6 +637,19 @@ kubectl get k8s my-scaler -o jsonpath='{.status.conditions[?(@.type=="Ready")].s
 10. **Resource Exclusions**: Use `config.excludeNamespaces` or label selectors to protect critical resources
 11. **KEDA-Managed Workloads**: Scale KEDA `ScaledObjects` through the `scaledobjects` type — targeting the underlying Deployment directly causes replica thrashing
 
+## Replica restoration compatibility
+
+New scaling operations record original replica bounds in a versioned annotation payload that
+preserves the difference between an absent bound and an explicit zero. Legacy annotations are
+still readable. Legacy `kubecloudscaler.cloud/max-original-value: "0"` is ambiguous: older
+versions wrote it for both an absent maximum and an explicit zero, so an originally absent
+maximum cannot be reconstructed safely from that annotation.
+
+If a legacy resource needs the maximum to be restored as absent rather than zero, migrate it
+manually to the versioned payload before relying on restoration. Do not silently reinterpret
+the legacy zero as `nil`; HPA restoration requires a restorable maximum and returns an error
+when that maximum is absent.
+
 ## Troubleshooting
 
 ### Resources Not Scaling

@@ -23,6 +23,46 @@ func TestValidatePeriodRejectsOvernightOnNonMatchingWeekday(t *testing.T) {
 	require.ErrorIs(t, validatePeriod(period, 0), periodPkg.ErrStartAfterEnd)
 }
 
+func TestFlowGetPeriodDurationRejectsEqualStartEnd(t *testing.T) {
+	validator := &FlowCustomValidator{}
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+			Days:      []common.DayOfWeek{common.DayAll},
+			StartTime: "10:00",
+			EndTime:   "10:00",
+		}},
+	}
+	_, err := validator.getPeriodDuration(period)
+	require.ErrorIs(t, err, periodPkg.ErrZeroPeriodDuration)
+}
+
+func TestFlowGetPeriodDurationRejectsInvalidFixedRanges(t *testing.T) {
+	validator := &FlowCustomValidator{}
+	for _, test := range []struct {
+		name  string
+		start string
+		end   string
+		want  error
+	}{
+		{
+			name: "equal", start: "2026-01-01 10:00:00", end: "2026-01-01 10:00:00", want: periodPkg.ErrZeroPeriodDuration,
+		},
+		{
+			name: "reversed", start: "2026-01-01 10:00:30", end: "2026-01-01 10:00:00", want: periodPkg.ErrStartAfterEnd,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			period := &common.ScalerPeriod{
+				Type: common.PeriodTypeDown,
+				Time: common.TimePeriod{Fixed: &common.FixedPeriod{StartTime: test.start, EndTime: test.end}},
+			}
+			_, err := validator.getPeriodDuration(period)
+			require.ErrorIs(t, err, test.want)
+		})
+	}
+}
+
 func TestFlowValidationRejectsOvernightOnNonMatchingWeekday(t *testing.T) {
 	flow := &kubecloudscalerv1alpha3.Flow{Spec: kubecloudscalerv1alpha3.FlowSpec{
 		Periods: []common.ScalerPeriod{{

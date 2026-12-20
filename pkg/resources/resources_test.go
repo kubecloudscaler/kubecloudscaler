@@ -8,10 +8,13 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	autoscaleV2 "k8s.io/api/autoscaling/v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
@@ -155,11 +158,37 @@ func validK8sConfig() Config {
 }
 
 func TestNewResourceHPAWithValidConfig(t *testing.T) {
-	resource, err := NewResource(context.Background(), "hpa", validK8sConfig(), new(zerolog.Logger))
+	hpa := &autoscaleV2.HorizontalPodAutoscaler{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: autoscaleV2.HorizontalPodAutoscalerSpec{
+			MinReplicas: ptr.To(int32(3)),
+			MaxReplicas: 10,
+		},
+	}
+	client := k8sfake.NewSimpleClientset(hpa)
+	config := validK8sConfig()
+	config.K8s.Client = client
+	config.K8s.Period.MinReplicas = 1
+	config.K8s.Period.MaxReplicas = 3
+	resource, err := NewResource(context.Background(), "hpa", config, new(zerolog.Logger))
 	require.NoError(t, err)
 	require.NotNil(t, resource)
-	_, _, err = resource.SetState(context.Background())
+	success, failed, err := resource.SetState(context.Background())
 	require.NoError(t, err)
+	assert.Len(t, success, 1)
+	assert.Empty(t, failed)
+
+	updated, err := client.AutoscalingV2().HorizontalPodAutoscalers("default").Get(context.Background(), "web", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), *updated.Spec.MinReplicas)
+	assert.Equal(t, int32(3), updated.Spec.MaxReplicas)
+	var updates int
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "update" {
+			updates++
+		}
+	}
+	assert.Equal(t, 1, updates)
 }
 
 func TestNewResourceHorizontalPodAutoscalersAlias(t *testing.T) {

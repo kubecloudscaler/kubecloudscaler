@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 	"github.com/rs/zerolog"
 )
 
@@ -63,10 +64,9 @@ func (t *TimeCalculatorService) CalculatePeriodEndTime(period *common.ScalerPeri
 // ZeroPeriodDuration rather than silently returning 0 — zero-length periods never match a
 // real moment and surface as misleading InvertedWindow errors downstream.
 //
-// Note: pkg/period currently refuses cross-midnight recurring windows at activation time
-// (see pkg/period/period.go). Accepting them here for validator/mapper math only means the
-// Flow will pass structural checks but still fail activation on a 22:00→02:00 period until
-// pkg/period is aligned.
+// Note: admission validation rejects cross-midnight recurring windows consistently with
+// pkg/period (see pkg/period/period.go). The duration helper retains cross-midnight math for
+// internal callers, but such periods are not admitted as Flow configurations.
 func (t *TimeCalculatorService) GetPeriodDuration(period *common.ScalerPeriod) (time.Duration, error) {
 	startTime, err := t.parsePeriodStartTime(period)
 	if err != nil {
@@ -80,7 +80,7 @@ func (t *TimeCalculatorService) GetPeriodDuration(period *common.ScalerPeriod) (
 
 	if endTime.Equal(startTime) {
 		return 0, NewValidationError(ReasonZeroPeriodDuration,
-			fmt.Errorf("period has zero duration (start equals end)"))
+			fmt.Errorf("%w: start equals end", periodPkg.ErrZeroPeriodDuration))
 	}
 
 	if endTime.Before(startTime) {

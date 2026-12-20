@@ -19,6 +19,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -113,6 +114,12 @@ func (r *ScalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	// Handle chain execution result
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return ctrl.Result{}, context.Canceled
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ctrl.Result{}, context.DeadlineExceeded
+		}
 		if service.IsCriticalError(err) {
 			rec.RecordReconcile(metrics.ControllerK8sScaler, metrics.ResultCriticalError, duration)
 			logger.Error().Err(err).Msg("critical error during reconciliation")

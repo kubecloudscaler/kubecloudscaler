@@ -35,7 +35,7 @@ func newFake(t *testing.T) (*testutil.FakeCompute, *utils.ClientSet) {
 }
 
 func instanceCreatedBy(name, createdBy string) *computepb.Instance {
-	inst := &computepb.Instance{Name: ptr.To(name)}
+	inst := &computepb.Instance{Name: ptr.To(name), Labels: map[string]string{"env": "dev"}}
 	if createdBy != "" {
 		inst.Metadata = testutil.CreatedByMetadata(createdBy)
 	}
@@ -50,6 +50,7 @@ func TestGetMIGNamesFromInstanceLabels(t *testing.T) {
 		instanceCreatedBy("r-1", "projects/p/regions/europe-west1/instanceGroupManagers/mig-r"),
 		instanceCreatedBy("s-1", ""),
 		instanceCreatedBy("s-2", "projects/p/zones/"+testZone+"/instanceTemplates/tpl"),
+		{Name: ptr.To("not-matching"), Labels: map[string]string{"env": "prod"}},
 	}})
 
 	ls := &metaV1.LabelSelector{MatchLabels: map[string]string{"env": "dev"}}

@@ -106,9 +106,12 @@ func (p *Processor) ProcessResources(ctx context.Context) ([]common.ScalerStatus
 	scalerStatusFailed := []common.ScalerStatusFailed{}
 	var errs []error
 
-	list, itemFailures, err := p.listResources(ctx)
-	if err != nil {
-		return scalerStatusSuccess, scalerStatusFailed, err
+	list, itemFailures, listErr := p.listResources(ctx)
+	if listErr != nil && (errors.Is(listErr, context.Canceled) || errors.Is(listErr, context.DeadlineExceeded)) {
+		return scalerStatusSuccess, scalerStatusFailed, listErr
+	}
+	if listErr != nil {
+		errs = append(errs, listErr)
 	}
 	for _, failure := range itemFailures {
 		p.appendFailure(&scalerStatusFailed, failure.Namespace, failure.Name, failure.Err.Error())
@@ -151,6 +154,7 @@ func (p *Processor) ProcessResources(ctx context.Context) ([]common.ScalerStatus
 func (p *Processor) listResources(ctx context.Context) ([]ResourceItem, []ItemFailure, error) {
 	var allItems []ResourceItem
 	var allFailures []ItemFailure
+	var errs []error
 
 	for _, ns := range p.resource.NsList {
 		var items []ResourceItem
@@ -161,21 +165,27 @@ func (p *Processor) listResources(ctx context.Context) ([]ResourceItem, []ItemFa
 		} else {
 			items, err = p.lister.List(ctx, ns, p.resource.ListOptions)
 		}
-		if err != nil {
-			kindPlural := p.strategy.GetKind() + "s"
-			return nil, nil, fmt.Errorf("error listing %s: %w", kindPlural, err)
-		}
 		allItems = append(allItems, items...)
 		allFailures = append(allFailures, failures...)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return allItems, allFailures, err
+			}
+			kindPlural := p.strategy.GetKind() + "s"
+			errs = append(errs, fmt.Errorf("error listing %s in namespace %s: %w", kindPlural, ns, err))
+		}
 	}
 
 	if len(p.resource.Names) > 0 {
 		allItems = slices.DeleteFunc(allItems, func(item ResourceItem) bool {
 			return !slices.Contains(p.resource.Names, item.GetName())
 		})
+		allFailures = slices.DeleteFunc(allFailures, func(failure ItemFailure) bool {
+			return !slices.Contains(p.resource.Names, failure.Name)
+		})
 	}
 
-	return allItems, allFailures, nil
+	return allItems, allFailures, errors.Join(errs...)
 }
 
 // processResource processes a single resource.

@@ -24,35 +24,21 @@ func ValidateConfig(period *common.ScalerPeriod) error {
 		return ErrMinReplicasGreaterThanMax
 	}
 
-	convertedPeriod := convertFixedToRecurring(period.Time.Fixed)
-	periodType := PeriodFixedName
-	if convertedPeriod == nil {
-		convertedPeriod = period.Time.Recurring
-		periodType = PeriodRecurringName
-	}
-
-	timeLocation := time.Local
-	if convertedPeriod.Timezone != nil {
-		var err error
-		timeLocation, err = time.LoadLocation(ptr.Deref(convertedPeriod.Timezone, defaultTimezone))
-		if err != nil {
-			return fmt.Errorf("error loading timezone: %w", err)
-		}
-	}
-	anchor := time.Date(2000, time.January, 1, 0, 0, 0, 0, timeLocation)
-	startTime, err := getTime(convertedPeriod.StartTime, periodType, anchor, timeLocation)
+	convertedPeriod, periodType := validationTimePeriod(period)
+	timeLocation, err := validationLocation(convertedPeriod)
 	if err != nil {
 		return err
 	}
-	endTimeStr := convertedPeriod.EndTime
-	if endTimeStr == "00:00" {
-		endTimeStr = "23:59"
-	}
-	endTime, err := getTime(endTimeStr, periodType, anchor, timeLocation)
+	startTime, endTime, err := validationBounds(convertedPeriod, periodType, timeLocation)
 	if err != nil {
 		return err
 	}
-	endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds)
+	if startTime.Equal(endTime) && (periodType != PeriodRecurringName || convertedPeriod.EndTime != midnightEndTime) {
+		return ErrZeroPeriodDuration
+	}
+	if periodType == PeriodRecurringName {
+		endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds)
+	}
 	if startTime.After(endTime) {
 		return ErrStartAfterEnd
 	}
@@ -61,4 +47,43 @@ func ValidateConfig(period *common.ScalerPeriod) error {
 		return fmt.Errorf("error parsing grace period: %w", err)
 	}
 	return nil
+}
+
+func validationTimePeriod(period *common.ScalerPeriod) (*common.RecurringPeriod, string) {
+	if converted := convertFixedToRecurring(period.Time.Fixed); converted != nil {
+		return converted, PeriodFixedName
+	}
+	return period.Time.Recurring, PeriodRecurringName
+}
+
+func validationLocation(period *common.RecurringPeriod) (*time.Location, error) {
+	if period.Timezone == nil {
+		return time.Local, nil
+	}
+	location, err := time.LoadLocation(ptr.Deref(period.Timezone, defaultTimezone))
+	if err != nil {
+		return nil, fmt.Errorf("error loading timezone: %w", err)
+	}
+	return location, nil
+}
+
+func validationBounds(
+	period *common.RecurringPeriod,
+	periodType string,
+	location *time.Location,
+) (time.Time, time.Time, error) {
+	anchor := time.Date(2000, time.January, 1, 0, 0, 0, 0, location)
+	startTime, err := getTime(period.StartTime, periodType, anchor, location)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	endTimeStr := period.EndTime
+	if endTimeStr == midnightEndTime {
+		endTimeStr = endOfDayTime
+	}
+	endTime, err := getTime(endTimeStr, periodType, anchor, location)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return startTime, endTime, nil
 }

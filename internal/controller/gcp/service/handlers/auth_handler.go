@@ -156,7 +156,7 @@ func (h *AuthHandler) Execute(ctx *service.ReconciliationContext) error {
 
 func (h *AuthHandler) authFailure(ctx *service.ReconciliationContext, err error) error {
 	if ctx.Ctx != nil && ctx.Ctx.Err() != nil {
-		return service.NewRecoverableError(fmt.Errorf("authentication context canceled: %w", ctx.Ctx.Err()))
+		return ctx.Ctx.Err()
 	}
 	if ctx.ShouldFinalize {
 		ctx.SkipScaling = true

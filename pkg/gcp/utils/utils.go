@@ -88,6 +88,11 @@ func GetInstancesInZones(
 		}
 	}
 
+	// The API applies the filter, but also enforce it locally so callers get the
+	// same intersection semantics with any Compute-compatible client.
+	if filter != "" {
+		allInstances = FilterInstancesByLabels(allInstances, labelSelector)
+	}
 	return allInstances, nil
 }
 
@@ -166,7 +171,8 @@ func IsInstanceStopped(instance *computepb.Instance) bool {
 func IsInstanceTransitioning(instance *computepb.Instance) bool {
 	status := GetInstanceStatus(instance)
 	switch status {
-	case InstanceProvisioning, InstanceStaging, InstanceStopping, InstanceStarting, InstanceSuspending, InstanceRepairing:
+	case InstanceProvisioning, InstanceStaging, InstanceStopping, InstanceStarting,
+		InstanceSuspending, InstanceRepairing, InstanceDeprovisioning, InstancePending, InstancePendingStop:
 		return true
 	default:
 		return false

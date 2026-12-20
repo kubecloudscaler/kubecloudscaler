@@ -175,6 +175,23 @@ var _ = Describe("AnnotationManager", func() {
 			Expect(result).ToNot(HaveKey(AnnotationsPrefix + "/" + AnnotationsMaxOrigValue))
 		})
 
+		It("keeps legacy zero max restoration explicit and documents manual migration", func() {
+			annotations := map[string]string{
+				AnnotationsPrefix + "/" + AnnotationsMinOrigValue: "2",
+				AnnotationsPrefix + "/" + AnnotationsMaxOrigValue: "0",
+			}
+
+			isRestored, min, max, result, err := annotationMgr.RestoreMinMaxAnnotations(annotations)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(isRestored).To(BeFalse())
+			Expect(*min).To(Equal(int32(2)))
+			Expect(max).To(Equal(int32(0)))
+			Expect(result).NotTo(HaveKey(AnnotationsPrefix + "/" + AnnotationsMaxOrigValue))
+			// Legacy zero is ambiguous with an originally absent max. Resources that
+			// need nil must be migrated to the versioned bounds payload manually.
+		})
+
 		It("should return true when no annotations exist", func() {
 			annotations := map[string]string{}
 

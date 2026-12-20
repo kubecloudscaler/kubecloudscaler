@@ -54,9 +54,9 @@ Injected services:
   when the desired status is semantically equal to the stored one; removes the legacy
   `Processed` condition type
 - **TimeCalculator** - Computes timing delays. Recurring periods are allowed to cross
-  midnight for duration math; zero-duration periods (start == end) are rejected. Note:
-  `pkg/period` currently refuses cross-midnight recurring windows at activation time, so
-  a 22:00→02:00 Flow will pass validation but fail activation until pkg/period is aligned.
+  midnight for duration math; zero-duration periods (start == end) are rejected. Admission
+  validation rejects cross-midnight recurring windows consistently with `pkg/period`, so
+  a 22:00→02:00 Flow is rejected before reconciliation rather than failing only at activation.
 
 ## Key Patterns
 

@@ -18,6 +18,8 @@ const (
 	SundayIndex = 7
 	// EndTimeInclusiveSeconds is added to make end time inclusive.
 	EndTimeInclusiveSeconds = 59
+	midnightEndTime         = "00:00"
+	endOfDayTime            = "23:59"
 )
 
 // New creates a new Period from the given ScalerPeriod configuration using the system clock.
@@ -186,9 +188,9 @@ func isPeriodActive(
 	}
 
 	endTimeStr := period.EndTime
-	if endTimeStr == "00:00" {
+	if endTimeStr == midnightEndTime {
 		// if the end time is 00:00, it means the period ends at the end of the day
-		endTimeStr = "23:59"
+		endTimeStr = endOfDayTime
 	}
 
 	endTime, err := getTime(endTimeStr, periodType, localTime, timeLocation)
@@ -196,7 +198,12 @@ func isPeriodActive(
 		return false, time.Time{}, time.Time{}, nil, err
 	}
 
-	endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds) // end time is inclusive, so we add 59 seconds
+	if startTime.Equal(endTime) && (periodType != PeriodRecurringName || period.EndTime != midnightEndTime) {
+		return false, time.Time{}, time.Time{}, nil, ErrZeroPeriodDuration
+	}
+	if periodType == PeriodRecurringName {
+		endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds) // end time is inclusive, so we add 59 seconds
+	}
 
 	// Midnight-crossing periods (e.g. startTime="22:00", endTime="07:00") are intentionally
 	// NOT supported for recurring periods: both times are anchored to the current calendar day,

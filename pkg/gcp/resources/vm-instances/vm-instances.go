@@ -3,6 +3,7 @@ package vminstances
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -47,7 +48,10 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 
 	desiredState := c.getDesiredState()
 	for _, instance := range filteredInstances {
-		instanceSuccess, instanceFailed := c.processInstance(ctx, instance, desiredState)
+		instanceSuccess, instanceFailed, err := c.processInstance(ctx, instance, desiredState)
+		if err != nil {
+			return success, failed, err
+		}
 		success = append(success, instanceSuccess...)
 		failed = append(failed, instanceFailed...)
 	}
@@ -59,7 +63,7 @@ func (c *VMInstances) processInstance(
 	ctx context.Context,
 	instance *computepb.Instance,
 	desiredState string,
-) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed) {
+) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	status := common.ScalerStatusSuccess{Kind: computeInstanceKind, Name: instance.GetName()}
 	if gcpUtils.IsInstanceMIGManaged(instance) {
 		if c.Logger != nil {
@@ -72,31 +76,34 @@ func (c *VMInstances) processInstance(
 			Name: instance.GetName(),
 			Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type " +
 				"(zonal MIGs only; regional MIGs are not supported)",
-		}}
+		}}, nil
 	}
 	if gcpUtils.IsInstanceTransitioning(instance) {
 		return nil, []common.ScalerStatusFailed{{
 			Kind:   computeInstanceKind,
 			Name:   instance.GetName(),
 			Reason: "instance is in transitional state",
-		}}
+		}}, nil
 	}
 	if c.isInstanceInDesiredState(instance, desiredState) {
 		status.Comment = "Instance is already in the desired state"
-		return []common.ScalerStatusSuccess{status}, nil
+		return []common.ScalerStatusSuccess{status}, nil, nil
 	}
 	if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
 		status.Comment = "Dry run mode"
-		return []common.ScalerStatusSuccess{status}, nil
+		return []common.ScalerStatusSuccess{status}, nil, nil
 	}
 	if err := c.applyInstanceState(ctx, instance, desiredState); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
 		return nil, []common.ScalerStatusFailed{{
 			Kind:   computeInstanceKind,
 			Name:   instance.GetName(),
 			Reason: err.Error(),
-		}}
+		}}, nil
 	}
-	return []common.ScalerStatusSuccess{status}, nil
+	return []common.ScalerStatusSuccess{status}, nil, nil
 }
 
 func (c *VMInstances) appendEmptySelectionSuccess(

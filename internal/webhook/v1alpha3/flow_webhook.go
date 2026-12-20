@@ -255,9 +255,11 @@ func (v *FlowCustomValidator) getPeriodDuration(period *common.ScalerPeriod) (ti
 			return 0, fmt.Errorf("failed to parse end time: %w", err)
 		}
 
-		// Handle overnight recurring periods (e.g. 22:00 to 06:00): add 24h to end time
-		if endTime.Before(startTime) || endTime.Equal(startTime) {
-			endTime = endTime.Add(24 * time.Hour)
+		if endTime.Equal(startTime) {
+			return 0, periodPkg.ErrZeroPeriodDuration
+		}
+		if endTime.Before(startTime) {
+			return 0, periodPkg.ErrStartAfterEnd
 		}
 		return endTime.Sub(startTime), nil
 	}
@@ -272,9 +274,11 @@ func (v *FlowCustomValidator) getPeriodDuration(period *common.ScalerPeriod) (ti
 			return 0, fmt.Errorf("failed to parse end time: %w", err)
 		}
 
-		// Handle overnight periods: add 24h to end time when end < start
-		if endTime.Before(startTime) || endTime.Equal(startTime) {
-			endTime = endTime.Add(24 * time.Hour)
+		if endTime.Equal(startTime) {
+			return 0, periodPkg.ErrZeroPeriodDuration
+		}
+		if endTime.Before(startTime) {
+			return 0, periodPkg.ErrStartAfterEnd
 		}
 
 		return endTime.Sub(startTime), nil

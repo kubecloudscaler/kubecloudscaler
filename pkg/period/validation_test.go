@@ -37,6 +37,45 @@ func TestValidateConfigRejectsInvalidTimezoneAndGracePeriod(t *testing.T) {
 	require.Error(t, ValidateConfig(period))
 }
 
+func TestValidateConfigAndActivationRejectReversedFixedRange(t *testing.T) {
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Fixed: &common.FixedPeriod{
+			StartTime: "2026-01-01 10:00:30",
+			EndTime:   "2026-01-01 10:00:00",
+		}},
+	}
+	require.ErrorIs(t, ValidateConfig(period), ErrStartAfterEnd)
+	_, err := New(period)
+	require.ErrorIs(t, err, ErrStartAfterEnd)
+}
+
+func TestValidateConfigRejectsZeroDurationPeriods(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		period *common.ScalerPeriod
+	}{
+		{
+			name: "recurring",
+			period: &common.ScalerPeriod{Type: common.PeriodTypeDown, Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+				Days: []common.DayOfWeek{common.DayAll}, StartTime: "10:00", EndTime: "10:00",
+			}}},
+		},
+		{
+			name: "fixed",
+			period: &common.ScalerPeriod{Type: common.PeriodTypeDown, Time: common.TimePeriod{Fixed: &common.FixedPeriod{
+				StartTime: "2026-01-01 10:00:00", EndTime: "2026-01-01 10:00:00",
+			}}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.ErrorIs(t, ValidateConfig(test.period), ErrZeroPeriodDuration)
+			_, err := New(test.period)
+			require.ErrorIs(t, err, ErrZeroPeriodDuration)
+		})
+	}
+}
+
 func TestValidateConfigAcceptsValidFixedPeriod(t *testing.T) {
 	period := &common.ScalerPeriod{
 		Type: common.PeriodTypeDown,

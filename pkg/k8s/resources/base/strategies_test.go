@@ -1026,6 +1026,29 @@ func TestMinMaxStrategyReturnsErrorForMissingRequiredMax(t *testing.T) {
 	assert.False(t, restored)
 }
 
+func TestMinMaxStrategyRequiredMaxErrorPreservesRetryState(t *testing.T) {
+	am := utils.NewAnnotationManager()
+	optional := am.(utils.OptionalBoundsAnnotationManager)
+	annotations := optional.AddMinMaxBounds(nil, newTestPeriod(), ptr.To(int32(1)), nil)
+	original := maps.Clone(annotations)
+	resource := &requiredMaxResource{&mockResourceItem{
+		name: "hpa", namespace: "default", annotations: annotations,
+	}}
+	strategy := NewMinMaxReplicasStrategy(
+		"hpa",
+		func(ResourceItem) (*int32, *int32) { return ptr.To(int32(0)), ptr.To(int32(5)) },
+		func(ResourceItem, *int32, *int32) {},
+		testLogger(),
+		am,
+	)
+
+	_, err := strategy.ApplyScaling(context.Background(), resource, "restore", nil)
+	require.Error(t, err)
+	assert.Equal(t, original, resource.GetAnnotations())
+	_, err = strategy.ApplyScaling(context.Background(), resource, "restore", nil)
+	require.Error(t, err)
+}
+
 func TestMinMaxStrategyErrorGetterRejectsOutOfRange(t *testing.T) {
 	expected := errors.New("out of range")
 	strategy := NewMinMaxReplicasStrategyWithErrorGetter(

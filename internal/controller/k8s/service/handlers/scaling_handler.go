@@ -70,14 +70,14 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 	} else {
 		for _, resource := range resourceList {
 			if err := h.processResource(ctx, resource, &recSuccess, &recFailed, &errs); err != nil {
-				ctx.SuccessResults = recSuccess
+				ctx.SuccessResults = append(ctx.SuccessResults, recSuccess...)
 				ctx.FailedResults = append(ctx.FailedResults, recFailed...)
 				return err
 			}
 		}
 	}
 
-	ctx.SuccessResults = recSuccess
+	ctx.SuccessResults = append(ctx.SuccessResults, recSuccess...)
 	ctx.FailedResults = append(ctx.FailedResults, recFailed...)
 	ctx.Logger.Debug().
 		Int("success", len(recSuccess)).
@@ -86,6 +86,9 @@ func (h *ScalingHandler) Execute(ctx *service.ReconciliationContext) error {
 		Msg("scaling done")
 
 	if err := executeNext(ctx, h.next); err != nil {
+		return err
+	}
+	if err := contextError(errs); err != nil {
 		return err
 	}
 	if len(errs) > 0 {
@@ -109,6 +112,9 @@ func (h *ScalingHandler) processResource(
 			Name:   unknownResource,
 			Reason: err.Error(),
 		})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		*errs = append(*errs, err)
 		return nil
 	}
@@ -127,6 +133,15 @@ func (h *ScalingHandler) processResource(
 			return err
 		}
 		*errs = append(*errs, err)
+	}
+	return nil
+}
+
+func contextError(errs []error) error {
+	for _, err := range errs {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 	}
 	return nil
 }

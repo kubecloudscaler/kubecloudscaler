@@ -107,6 +107,8 @@ func (dst *Gcp) ConvertFrom(srcRaw conversion.Hub) error {
 		return err
 	}
 
+	dst.Spec.ExcludeResources = nil
+	dst.Spec.DeploymentTimeAnnotation = ""
 	if v := getConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources); v != "" {
 		dst.Spec.ExcludeResources = decodeStringSlice(v)
 	}

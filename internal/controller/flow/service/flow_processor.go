@@ -98,7 +98,7 @@ func (s *FlowProcessorService) processResource(
 	resourceInfo types.ResourceInfo,
 ) error {
 	switch resourceInfo.Type {
-	case "k8s":
+	case k8sResourceType:
 		if resourceInfo.K8sRes == nil {
 			return NewValidationError(ReasonMissingK8sResource,
 				fmt.Errorf("K8sRes is nil for resource %s", resourceName))

@@ -107,6 +107,7 @@ func (dst *K8s) ConvertFrom(srcRaw conversion.Hub) error {
 	}
 
 	// Restore v1alpha1-only fields from annotations (round-trip preservation)
+	dst.Spec.ExcludeResources = nil
 	if v := getConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources); v != "" {
 		dst.Spec.ExcludeResources = decodeStringSlice(v)
 	}

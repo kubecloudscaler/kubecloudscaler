@@ -508,6 +508,49 @@ func TestGcpConversionResourceNamesDestinationReuseDoesNotRetainStaleNames(t *te
 	assert.Nil(t, result.Spec.Resources.Names)
 }
 
+func TestGcpConversionDestinationReuseClearsV1Alpha1OnlyFields(t *testing.T) {
+	intermediate := &Gcp{Spec: GcpSpec{
+		ExcludeResources:         []string{"stale"},
+		DeploymentTimeAnnotation: "stale",
+	}}
+	hub := &v1alpha3.Gcp{}
+
+	require.NoError(t, intermediate.ConvertFrom(hub))
+	assert.Nil(t, intermediate.Spec.ExcludeResources)
+	assert.Empty(t, intermediate.Spec.DeploymentTimeAnnotation)
+
+	hub.Spec.Resources.Types = []common.ResourceKind{common.ResourceVMInstances}
+	hub.Spec.Resources.Names = []string{"current"}
+	require.NoError(t, intermediate.ConvertFrom(hub))
+	assert.Equal(t, []string{string(common.ResourceVMInstances)}, intermediate.Spec.Resources)
+	assert.Nil(t, intermediate.Spec.ExcludeResources)
+	assert.Empty(t, intermediate.Spec.DeploymentTimeAnnotation)
+
+	result := &v1alpha3.Gcp{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Equal(t, []string{"current"}, result.Spec.Resources.Names)
+}
+
+func TestGcpConversionResourceNamesLegacyPayloads(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "JSON", value: `["a","b"]`, want: []string{"a", "b"}},
+		{name: "comma separated", value: "a,b", want: []string{"a", "b"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			intermediate := &Gcp{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				annotationResourceNames: test.value,
+			}}}
+			result := &v1alpha3.Gcp{}
+			require.NoError(t, intermediate.ConvertTo(result))
+			assert.Equal(t, test.want, result.Spec.Resources.Names)
+		})
+	}
+}
+
 func TestGcpConversion_DefaultPeriodTypeDefaultsToDown(t *testing.T) {
 	// When converting v1alpha1 -> v1alpha3 without the annotation, DefaultPeriodType defaults to "down"
 	src := &Gcp{

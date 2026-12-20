@@ -26,6 +26,12 @@ const (
 	InstanceSuspending = "SUSPENDING"
 	// InstanceRepairing is the GCP instance repairing state.
 	InstanceRepairing = "REPAIRING"
+	// InstanceDeprovisioning is the GCP instance deprovisioning state.
+	InstanceDeprovisioning = "DEPROVISIONING"
+	// InstancePending is the GCP instance pending state.
+	InstancePending = "PENDING"
+	// InstancePendingStop is the GCP instance pending-stop state.
+	InstancePendingStop = "PENDING_STOP"
 
 	// operationTimeout is the timeout for GCP zone operation polling.
 	operationTimeout = 5 * time.Minute

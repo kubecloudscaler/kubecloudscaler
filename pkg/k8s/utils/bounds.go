@@ -98,11 +98,11 @@ func (am *annotationManager) RestoreMinMaxBounds(annot map[string]string) (Bound
 		Max:        cloneInt32(payload.Max),
 		MinPresent: payload.MinPresent,
 		MaxPresent: payload.MaxPresent,
-	}, am.RemoveAnnotations(annot), nil
+	}, am.RemoveAnnotations(cloneStringMap(annot)), nil
 }
 
 func (am *annotationManager) restoreLegacyBounds(annot map[string]string) (BoundsRestore, map[string]string, error) {
-	restored, minReplicas, maxReplicas, cleaned, err := am.RestoreMinMaxAnnotations(annot)
+	restored, minReplicas, maxReplicas, cleaned, err := am.RestoreMinMaxAnnotations(cloneStringMap(annot))
 	if err != nil {
 		return BoundsRestore{}, annot, err
 	}
@@ -127,6 +127,17 @@ func hasLegacyOriginalBounds(annotations map[string]string) bool {
 	_, minExists := annotations[AnnotationsPrefix+"/"+AnnotationsMinOrigValue]
 	_, maxExists := annotations[AnnotationsPrefix+"/"+AnnotationsMaxOrigValue]
 	return minExists || maxExists
+}
+
+func cloneStringMap(values map[string]string) map[string]string {
+	if values == nil {
+		return nil
+	}
+	cloned := make(map[string]string, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func cloneInt32(value *int32) *int32 {

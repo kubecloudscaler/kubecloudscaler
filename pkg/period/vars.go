@@ -15,6 +15,8 @@ var (
 	ErrRecurringTimeFormat = errors.New("bad time format for recurring period")
 	// ErrStartAfterEnd is returned when the start time is after the end time.
 	ErrStartAfterEnd = errors.New("start time is after end time")
+	// ErrZeroPeriodDuration is returned when the start and end times are identical.
+	ErrZeroPeriodDuration = errors.New("period has zero duration")
 	// ErrMinReplicasGreaterThanMax is returned when min replicas is greater than max replicas.
 	ErrMinReplicasGreaterThanMax = errors.New("minReplicas is greater than maxReplicas")
 	// ErrUnknownPeriodType is returned when an unknown period type is provided.

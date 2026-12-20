@@ -23,8 +23,10 @@ import (
 	"fmt"
 
 	"github.com/rs/zerolog"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -37,8 +39,9 @@ import (
 const maxDNS1123SubdomainLength = 253
 
 const (
-	flowLabel     = "flow"
-	resourceLabel = "resource"
+	flowLabel       = "flow"
+	resourceLabel   = "resource"
+	k8sResourceType = "k8s"
 )
 
 // ResourceCreatorService handles creation of K8s and GCP resources
@@ -170,7 +173,9 @@ func (c *ResourceCreatorService) deleteOrphanedK8s(
 		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
 			continue
 		}
-		if err := client.IgnoreNotFound(c.client.Delete(ctx, child)); err != nil {
+		if err := client.IgnoreNotFound(c.client.Delete(ctx, child, client.Preconditions{
+			UID: &child.UID, ResourceVersion: &child.ResourceVersion,
+		})); err != nil {
 			return fmt.Errorf("delete orphaned k8s child %s: %w", child.Name, err)
 		}
 	}
@@ -194,7 +199,9 @@ func (c *ResourceCreatorService) deleteOrphanedGcp(
 		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
 			continue
 		}
-		if err := client.IgnoreNotFound(c.client.Delete(ctx, child)); err != nil {
+		if err := client.IgnoreNotFound(c.client.Delete(ctx, child, client.Preconditions{
+			UID: &child.UID, ResourceVersion: &child.ResourceVersion,
+		})); err != nil {
 			return fmt.Errorf("delete orphaned gcp child %s: %w", child.Name, err)
 		}
 	}
@@ -248,7 +255,16 @@ func verifyDesiredOwnership(desired, current client.Object) error {
 	}
 	currentController := metav1.GetControllerOf(current)
 	if currentController == nil || currentController.UID != desiredController.UID {
-		return fmt.Errorf("object %s is not controlled by flow %s", current.GetName(), desiredController.UID)
+		groupResource := schema.GroupResource{Group: kubecloudscalerv1alpha3.GroupVersion.Group, Resource: k8sResourceType}
+		if _, ok := current.(*kubecloudscalerv1alpha3.Gcp); ok {
+			groupResource.Resource = "gcps"
+		}
+		groupResource.Group = kubecloudscalerv1alpha3.GroupVersion.Group
+		return apierrors.NewConflict(
+			groupResource,
+			current.GetName(),
+			fmt.Errorf("object %s is not controlled by flow %s", current.GetName(), desiredController.UID),
+		)
 	}
 	current.SetOwnerReferences(desired.GetOwnerReferences())
 	return nil
