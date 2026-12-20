@@ -16,6 +16,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
 	k8sUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 func TestNewResource_UnknownResource(t *testing.T) {
@@ -128,6 +129,7 @@ func TestGetAvailableResources(t *testing.T) {
 		"cnpg-clusters",
 		"altinity-clickhouse-installations",
 		"altinity-clickhouse-keeper-installations",
+		"hpa",
 	}
 
 	assert.ElementsMatch(t, expected, resources)
@@ -142,6 +144,35 @@ func TestGetAvailableResources_ReturnsDefensiveCopy(t *testing.T) {
 
 	second := GetAvailableResources()
 	assert.Equal(t, "deployments", second[0], "mutation of returned slice should not affect the original")
+}
+
+func validK8sConfig() Config {
+	return Config{K8s: &k8sUtils.Config{
+		Client:     k8sfake.NewSimpleClientset(),
+		Namespaces: []string{"default"},
+		Period:     &periodPkg.Period{Type: common.PeriodTypeDown},
+	}}
+}
+
+func TestNewResourceHPAWithValidConfig(t *testing.T) {
+	resource, err := NewResource(context.Background(), "hpa", validK8sConfig(), new(zerolog.Logger))
+	require.NoError(t, err)
+	require.NotNil(t, resource)
+	_, _, err = resource.SetState(context.Background())
+	require.NoError(t, err)
+}
+
+func TestNewResourceHorizontalPodAutoscalersAlias(t *testing.T) {
+	resource, err := NewResource(context.Background(), "horizontalpodautoscalers", validK8sConfig(), new(zerolog.Logger))
+	require.NoError(t, err)
+	require.NotNil(t, resource)
+}
+
+func TestResourceRegistryCanonicalNames(t *testing.T) {
+	for _, name := range GetAvailableResources() {
+		_, err := NewResource(context.Background(), name, Config{}, new(zerolog.Logger))
+		assert.NotErrorIs(t, err, ErrResourceNotFound, name)
+	}
 }
 
 func TestResourceKinds_AC18_ClickHouseConstants(t *testing.T) {

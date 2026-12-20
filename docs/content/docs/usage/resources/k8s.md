@@ -105,7 +105,7 @@ KubeCloudScaler can manage various types of Kubernetes workload resources. By de
 | `deployments` | Standard Kubernetes Deployments (default) |
 | `statefulsets` | StatefulSets for stateful applications |
 | `cronjobs` | Scheduled job resources |
-| `hpas` | Horizontal Pod Autoscalers |
+| `hpa` | Horizontal Pod Autoscalers |
 | `github-ars` | GitHub AutoScalingRunnerSets |
 | `scaledobjects` | KEDA ScaledObjects (use this for KEDA-managed Deployments/StatefulSets) |
 | `altinity-clickhouse-installations` | Altinity `ClickHouseInstallation` (`clickhouse.altinity.com/v1`), stopped through `spec.stop`; see [ClickHouse installations](#clickhouse-installations-altinity) |
@@ -114,7 +114,7 @@ KubeCloudScaler can manage various types of Kubernetes workload resources. By de
 > [!WARNING]
 > Do not target `deployments` or `statefulsets` directly when an autoscaler (HPA or KEDA `ScaledObject`) manages the same workload — the controllers fight over `.spec.replicas` and the workload never stabilizes:
 >
-> - **Down period with `minReplicas` > 0**: the HPA pulls the workload back to its own `minReplicas`, so replicas oscillate. Scale the `hpas` or `scaledobjects` type instead.
+> - **Down period with `minReplicas` > 0**: the HPA pulls the workload back to its own `minReplicas`, so replicas oscillate. Scale the `hpa` or `scaledobjects` type instead.
 > - **Down period with `minReplicas: 0`**: stable under a standalone HPA (the HPA stops acting while the target is at 0 replicas), but a KEDA `ScaledObject` keeps scaling the workload back up from 0, causing continuous pod churn. KEDA-managed workloads must be scaled through the `scaledobjects` type — down periods with `minReplicas: 0` pause the `ScaledObject` via the `autoscaling.keda.sh/paused` annotations, which KEDA honors without conflict.
 
 ### Resource Selection

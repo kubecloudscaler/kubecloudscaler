@@ -24,6 +24,7 @@ import (
 // The ctx is propagated for cancellation and timeout; pass the reconciliation context when available.
 func NewResource(ctx context.Context, resourceName string, config Config, logger *zerolog.Logger) (Resource, error) {
 	ctx = logger.With().Str("resource-type", resourceName).Logger().WithContext(ctx)
+	resourceName = canonicalResourceName(resourceName)
 
 	switch resourceName {
 	case string(common.ResourceDeployments):
