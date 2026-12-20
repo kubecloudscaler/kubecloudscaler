@@ -20,9 +20,13 @@ import (
 const (
 	// SundayIndex represents Sunday in the week days slice (index 7).
 	SundayIndex = 7
-	// EndTimeInclusiveSeconds advances a recurring HH:MM end to the next minute so the
+	// RecurringEndExclusiveOffsetSeconds advances a recurring HH:MM end to the next minute so the
 	// whole end minute stays inside the half-open window [start, next minute).
-	EndTimeInclusiveSeconds = 60
+	RecurringEndExclusiveOffsetSeconds = 60
+	// EndTimeInclusiveSeconds is kept for backward compatibility.
+	//
+	// Deprecated: use RecurringEndExclusiveOffsetSeconds.
+	EndTimeInclusiveSeconds = RecurringEndExclusiveOffsetSeconds
 	midnightEndTime         = "00:00"
 	endOfDayTime            = "23:59"
 )
@@ -148,7 +152,6 @@ func getTime(period, periodType string, now time.Time, timeLocation *time.Locati
 	return outTime, nil
 }
 
-//nolint:gocyclo // Period validation complexity acceptable, multiple returns needed
 func isPeriodActive(
 	periodType string,
 	period *common.RecurringPeriod,
@@ -187,9 +190,36 @@ func isPeriodActive(
 		return onDay, time.Time{}, time.Time{}, nil, nil
 	}
 
-	startTime, err := getTime(period.StartTime, periodType, localTime, timeLocation)
+	startTime, endTime, err := periodBounds(period, periodType, localTime, timeLocation)
 	if err != nil {
 		return false, time.Time{}, time.Time{}, nil, err
+	}
+
+	isActive := isWithinBounds(periodType, localTime, startTime, endTime)
+	if ptr.Deref(period.Reverse, false) {
+		isActive = !isActive
+	}
+
+	return isActive, startTime, endTime, period.Once, nil
+}
+
+// periodBounds resolves the start and end of the period on the day of anchor.
+// Recurring ends are moved to the next minute, so the returned end is exclusive.
+//
+// Midnight-crossing periods (e.g. startTime="22:00", endTime="07:00") are intentionally
+// NOT supported for recurring periods: both times are anchored to the same calendar day,
+// so an endTime earlier than startTime is treated as an invalid configuration.
+// To achieve a similar effect, use reverse: true on a daytime period instead.
+// Example: startTime="07:00" endTime="22:00" reverse=true is equivalent to 22:00→07:00.
+func periodBounds(
+	period *common.RecurringPeriod,
+	periodType string,
+	anchor time.Time,
+	location *time.Location,
+) (time.Time, time.Time, error) {
+	startTime, err := getTime(period.StartTime, periodType, anchor, location)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
 	}
 
 	endTimeStr := period.EndTime
@@ -197,38 +227,31 @@ func isPeriodActive(
 		// if the end time is 00:00, it means the period ends at the end of the day
 		endTimeStr = endOfDayTime
 	}
-
-	endTime, err := getTime(endTimeStr, periodType, localTime, timeLocation)
+	endTime, err := getTime(endTimeStr, periodType, anchor, location)
 	if err != nil {
-		return false, time.Time{}, time.Time{}, nil, err
+		return time.Time{}, time.Time{}, err
 	}
 
 	if startTime.Equal(endTime) && period.EndTime != midnightEndTime {
-		return false, time.Time{}, time.Time{}, nil, ErrZeroPeriodDuration
+		return time.Time{}, time.Time{}, ErrZeroPeriodDuration
 	}
 	if periodType == PeriodRecurringName {
-		endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds)
+		endTime = endTime.Add(time.Second * RecurringEndExclusiveOffsetSeconds)
 	}
-
-	// Midnight-crossing periods (e.g. startTime="22:00", endTime="07:00") are intentionally
-	// NOT supported for recurring periods: both times are anchored to the current calendar day,
-	// so an endTime earlier than startTime is treated as an invalid configuration.
-	// To achieve a similar effect, use reverse: true on a daytime period instead.
-	// Example: startTime="07:00" endTime="22:00" reverse=true is equivalent to 22:00→07:00.
 	if startTime.After(endTime) {
-		return false, time.Time{}, time.Time{}, nil, ErrStartAfterEnd
+		return time.Time{}, time.Time{}, ErrStartAfterEnd
 	}
+	return startTime, endTime, nil
+}
 
-	isActive := localTime.After(startTime) && localTime.Before(endTime)
+// isWithinBounds reports whether localTime falls inside the period bounds.
+// Recurring HH:MM bounds are inclusive at start and exclusive at the next minute.
+// Fixed bounds are exclusive at both ends.
+func isWithinBounds(periodType string, localTime, startTime, endTime time.Time) bool {
 	if periodType == PeriodRecurringName {
-		// Recurring HH:MM bounds are inclusive at start and exclusive at the next minute.
-		isActive = !localTime.Before(startTime) && localTime.Before(endTime)
+		return !localTime.Before(startTime) && localTime.Before(endTime)
 	}
-	if ptr.Deref(period.Reverse, false) {
-		isActive = !isActive
-	}
-
-	return isActive, startTime, endTime, period.Once, nil
+	return localTime.After(startTime) && localTime.Before(endTime)
 }
 
 func convertFixedToRecurring(fixed *common.FixedPeriod) *common.RecurringPeriod {
