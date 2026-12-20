@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	// Embed the IANA timezone database so LoadLocation works without host zoneinfo.
+	_ "time/tzdata"
+
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	"k8s.io/utils/ptr"
 )

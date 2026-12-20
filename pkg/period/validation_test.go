@@ -23,6 +23,19 @@ func TestValidateConfigRejectsOvernightRegardlessOfWeekday(t *testing.T) {
 	}
 }
 
+func TestValidateConfigAcceptsEuropeParisTimezone(t *testing.T) {
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+			Days:      []common.DayOfWeek{common.DayAll},
+			StartTime: "19:00",
+			EndTime:   "21:00",
+			Timezone:  ptr.To("Europe/Paris"),
+		}},
+	}
+	require.NoError(t, ValidateConfig(period))
+}
+
 func TestValidateConfigRejectsInvalidTimezoneAndGracePeriod(t *testing.T) {
 	period := &common.ScalerPeriod{
 		Type: common.PeriodTypeDown,

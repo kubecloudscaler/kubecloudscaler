@@ -14,6 +14,8 @@ This project is inspired by [kube-downscaler](https://codeberg.org/hjacobs/kube-
     helm upgrade --install kubecloudscaler oci://ghcr.io/kubecloudscaler/charts/kubecloudscaler --namespace kubecloudscaler-system --create-namespace
     ```
 
+    Extra volumes can be mounted on the controller Deployment with `extraVolumes` and `extraVolumeMounts`.
+
 2. **Create a Scaler Custom Resource (CR)**
 
     ```yaml

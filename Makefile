@@ -205,6 +205,8 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 .PHONY: helm
 helm: manifests generate kustomize helmify
 	$(KUSTOMIZE) build config/default | $(HELMIFY) -generate-defaults helm
+	# Helmify copies kustomize volumes as-is and drops Helm-only extraVolumes values.
+	go run ./hack/helm-extra-volumes.go helm
 
 .PHONY: doc
 doc: manifests generate api2md
