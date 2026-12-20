@@ -203,14 +203,16 @@ var _ = Describe("ResourceCreatorService", func() {
 			}
 			keep := &kubecloudscalerv1alpha3.K8s{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:   "flow-a-keep",
-					Labels: map[string]string{"flow": "flow-a", "resource": "keep"},
+					Name:            "flow-a-keep",
+					Labels:          map[string]string{"flow": "flow-a", "resource": "keep"},
+					OwnerReferences: []metav1.OwnerReference{flowOwnerReference(flow)},
 				},
 			}
 			orphan := &kubecloudscalerv1alpha3.K8s{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:   "flow-a-gone",
-					Labels: map[string]string{"flow": "flow-a", "resource": "gone"},
+					Name:            "flow-a-gone",
+					Labels:          map[string]string{"flow": "flow-a", "resource": "gone"},
+					OwnerReferences: []metav1.OwnerReference{flowOwnerReference(flow)},
 				},
 			}
 			Expect(k8sClient.Create(context.Background(), keep)).To(Succeed())

@@ -138,18 +138,19 @@ func (c *ResourceCreatorService) persistFlowChildResource(
 // DeleteOrphanedChildren removes child K8s and Gcp scalers owned by the flow whose resource
 // label is no longer declared in the flow spec.
 func (c *ResourceCreatorService) DeleteOrphanedChildren(ctx context.Context, flow *kubecloudscalerv1alpha3.Flow) error {
-	wanted := make(map[string]struct{}, len(flow.Spec.Resources.K8s)+len(flow.Spec.Resources.Gcp))
+	wantedK8s := make(map[string]struct{}, len(flow.Spec.Resources.K8s))
 	for _, res := range flow.Spec.Resources.K8s {
-		wanted[res.Name] = struct{}{}
+		wantedK8s[res.Name] = struct{}{}
 	}
+	wantedGcp := make(map[string]struct{}, len(flow.Spec.Resources.Gcp))
 	for _, res := range flow.Spec.Resources.Gcp {
-		wanted[res.Name] = struct{}{}
+		wantedGcp[res.Name] = struct{}{}
 	}
 
-	if err := c.deleteOrphanedK8s(ctx, flow, wanted); err != nil {
+	if err := c.deleteOrphanedK8s(ctx, flow, wantedK8s); err != nil {
 		return err
 	}
-	return c.deleteOrphanedGcp(ctx, flow, wanted)
+	return c.deleteOrphanedGcp(ctx, flow, wantedGcp)
 }
 
 func (c *ResourceCreatorService) deleteOrphanedK8s(
@@ -163,10 +164,13 @@ func (c *ResourceCreatorService) deleteOrphanedK8s(
 	}
 	for i := range list.Items {
 		child := &list.Items[i]
+		if !metav1.IsControlledBy(child, flow) {
+			continue
+		}
 		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
 			continue
 		}
-		if err := c.client.Delete(ctx, child); err != nil {
+		if err := client.IgnoreNotFound(c.client.Delete(ctx, child)); err != nil {
 			return fmt.Errorf("delete orphaned k8s child %s: %w", child.Name, err)
 		}
 	}
@@ -184,10 +188,13 @@ func (c *ResourceCreatorService) deleteOrphanedGcp(
 	}
 	for i := range list.Items {
 		child := &list.Items[i]
+		if !metav1.IsControlledBy(child, flow) {
+			continue
+		}
 		if _, ok := wanted[child.Labels[resourceLabel]]; ok {
 			continue
 		}
-		if err := c.client.Delete(ctx, child); err != nil {
+		if err := client.IgnoreNotFound(c.client.Delete(ctx, child)); err != nil {
 			return fmt.Errorf("delete orphaned gcp child %s: %w", child.Name, err)
 		}
 	}
@@ -243,6 +250,14 @@ func (c *ResourceCreatorService) createOrUpdateResource(ctx context.Context, obj
 		return fmt.Errorf("DeepCopy returned unexpected type %T", desiredObj)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, c.client, obj, func() error {
+		if desiredController := metav1.GetControllerOf(desired); desiredController != nil {
+			currentController := metav1.GetControllerOf(obj)
+			if currentController == nil || currentController.UID != desiredController.UID {
+				return fmt.Errorf("object %s is not controlled by flow %s", obj.GetName(), desiredController.UID)
+			}
+			obj.SetOwnerReferences(desired.GetOwnerReferences())
+		}
+
 		// After Get, obj may have been overwritten with cluster state.
 		// Merge desired labels and annotations with existing ones (preserve existing, overlay desired).
 		mergedLabels := obj.GetLabels()
