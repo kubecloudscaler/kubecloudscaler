@@ -32,7 +32,8 @@ func (src *Gcp) ConvertTo(dstRaw conversion.Hub) error {
 		return fmt.Errorf("expected *kubecloudscalercloudv1alpha3.Gcp, got %T", dstRaw)
 	}
 	// ObjectMeta
-	dst.ObjectMeta = src.ObjectMeta
+	src = src.DeepCopy()
+	dst.ObjectMeta = *src.ObjectMeta.DeepCopy()
 
 	// Spec
 	dst.Spec.DryRun = src.Spec.DryRun
@@ -57,9 +58,11 @@ func (src *Gcp) ConvertTo(dstRaw conversion.Hub) error {
 	// convert fields from v1alpha1 to v1alpha2
 	dst.Spec.Resources.Types = stringsToResourceKinds(src.Spec.Resources)
 	dst.Spec.Resources.LabelSelector = src.Spec.LabelSelector
-	if v := getConversionAnnotation(&dst.ObjectMeta, annotationResourceNames); v != "" {
-		dst.Spec.Resources.Names = decodeStringSlice(v)
+	names, err := getResourceNamesConversionAnnotation(&dst.ObjectMeta)
+	if err != nil {
+		return err
 	}
+	dst.Spec.Resources.Names = names
 
 	setConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources,
 		encodeStringSlice(src.Spec.ExcludeResources))
@@ -81,7 +84,8 @@ func (dst *Gcp) ConvertFrom(srcRaw conversion.Hub) error {
 		return fmt.Errorf("expected *kubecloudscalercloudv1alpha3.Gcp, got %T", srcRaw)
 	}
 	// ObjectMeta
-	dst.ObjectMeta = src.ObjectMeta
+	src = src.DeepCopy()
+	dst.ObjectMeta = *src.ObjectMeta.DeepCopy()
 
 	// Spec
 	dst.Spec.DryRun = src.Spec.DryRun
@@ -99,8 +103,9 @@ func (dst *Gcp) ConvertFrom(srcRaw conversion.Hub) error {
 	// convert fields from v1alpha2 to v1alpha1
 	dst.Spec.Resources = resourceKindsToStrings(src.Spec.Resources.Types)
 	dst.Spec.LabelSelector = src.Spec.Resources.LabelSelector
-	setConversionAnnotation(&dst.ObjectMeta, annotationResourceNames,
-		encodeStringSlice(src.Spec.Resources.Names))
+	if err := setResourceNamesConversionAnnotation(&dst.ObjectMeta, src.Spec.Resources.Names); err != nil {
+		return err
+	}
 
 	if v := getConversionAnnotation(&dst.ObjectMeta, annotationExcludeResources); v != "" {
 		dst.Spec.ExcludeResources = decodeStringSlice(v)

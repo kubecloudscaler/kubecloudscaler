@@ -63,7 +63,6 @@ spec:
                   type: string
                 type: array
               forceExcludeSystemNamespaces:
-                default: true
                 description: Force exclude system namespaces
                 type: boolean
               labelSelector:
@@ -223,13 +222,10 @@ spec:
                   type: string
                 type: array
               restoreOnDelete:
-                default: true
-                description: 'Restore resource state on CR deletion (default: true)'
+                description: Restore on delete
                 type: boolean
             required:
-            - forceExcludeSystemNamespaces
             - periods
-            - restoreOnDelete
             type: object
           status:
             description: ScalerStatus defines the observed state of Scaler.
@@ -490,7 +486,6 @@ spec:
                   type: string
                 type: array
               forceExcludeSystemNamespaces:
-                default: true
                 description: Force exclude system namespaces
                 type: boolean
               namespaces:
@@ -667,7 +662,6 @@ spec:
                 description: 'Restore resource state on CR deletion (default: true)'
                 type: boolean
             required:
-            - forceExcludeSystemNamespaces
             - periods
             - resources
             - restoreOnDelete

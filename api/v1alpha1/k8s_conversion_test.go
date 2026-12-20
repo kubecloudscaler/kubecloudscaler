@@ -401,6 +401,48 @@ func TestK8sConversion_EmptyNilSlices(t *testing.T) {
 	}
 }
 
+func TestK8sConversionResourceNamesRoundTripPreservesEmptyAndDoesNotMutateSource(t *testing.T) {
+	src := &v1alpha3.K8s{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"keep": "me"}},
+		Spec:       v1alpha3.K8sSpec{Resources: common.Resources{Names: []string{}}},
+	}
+	before := src.DeepCopy()
+	intermediate := &K8s{}
+	require.NoError(t, intermediate.ConvertFrom(src))
+	assert.Equal(t, before, src)
+
+	result := &v1alpha3.K8s{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.NotNil(t, result.Spec.Resources.Names)
+	assert.Empty(t, result.Spec.Resources.Names)
+	assert.Equal(t, "me", result.Annotations["keep"])
+}
+
+func TestK8sConversionResourceNamesClearsStaleAnnotation(t *testing.T) {
+	src := &v1alpha3.K8s{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+			annotationResourceNames: `["old"]`,
+			"keep":                  "me",
+		}},
+	}
+	intermediate := &K8s{}
+	require.NoError(t, intermediate.ConvertFrom(src))
+
+	result := &v1alpha3.K8s{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Nil(t, result.Spec.Resources.Names)
+	assert.NotContains(t, result.Annotations, annotationResourceNames)
+	assert.Equal(t, "me", result.Annotations["keep"])
+}
+
+func TestK8sConversionResourceNamesDestinationReuseDoesNotRetainStaleNames(t *testing.T) {
+	intermediate := &K8s{}
+	result := &v1alpha3.K8s{Spec: v1alpha3.K8sSpec{Resources: common.Resources{Names: []string{"stale"}}}}
+
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Nil(t, result.Spec.Resources.Names)
+}
+
 func TestK8sConversion_TypeAssertionError(t *testing.T) {
 	src := &K8s{}
 	wrongHub := &v1alpha3.Gcp{}

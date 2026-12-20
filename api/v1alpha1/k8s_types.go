@@ -42,8 +42,7 @@ type K8sSpec struct {
 	// Exclude namespaces from downscaling
 	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
 	// Force exclude system namespaces
-	// +kubebuilder:default:=true
-	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces"`
+	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces,omitempty"`
 	// Resources
 	Resources []string `json:"resources,omitempty"`
 	// Exclude resources from downscaling
@@ -56,9 +55,8 @@ type K8sSpec struct {
 	DisableEvents bool `json:"disableEvents,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`
-	// Restore resource state on CR deletion (default: true)
-	// +kubebuilder:default:=true
-	RestoreOnDelete bool `json:"restoreOnDelete"`
+	// Restore on delete
+	RestoreOnDelete bool `json:"restoreOnDelete,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -44,8 +44,7 @@ type K8sSpec struct {
 	// Exclude namespaces from downscaling
 	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
 	// Force exclude system namespaces
-	// +kubebuilder:default:=true
-	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces"`
+	ForceExcludeSystemNamespaces bool `json:"forceExcludeSystemNamespaces,omitempty"`
 	// Deployment time annotation. Reserved; currently unused by the controller.
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
 	// Disable events. Reserved; currently unused by the controller.

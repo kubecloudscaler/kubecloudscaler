@@ -50,9 +50,8 @@ type GcpSpec struct {
 	DeploymentTimeAnnotation string `json:"deploymentTimeAnnotation,omitempty"`
 	// AuthSecret name
 	AuthSecret *string `json:"authSecret,omitempty"`
-	// Restore resource state on CR deletion (default: true)
-	// +kubebuilder:default:=true
-	RestoreOnDelete bool `json:"restoreOnDelete"`
+	// Restore on delete
+	RestoreOnDelete bool `json:"restoreOnDelete,omitempty"`
 	// Wait for operation to complete
 	WaitForOperation bool `json:"waitForOperation,omitempty"`
 }

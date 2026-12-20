@@ -466,6 +466,48 @@ func TestGcpConversion_TypeAssertionError(t *testing.T) {
 	assert.Contains(t, err.Error(), "expected *kubecloudscalercloudv1alpha3.Gcp")
 }
 
+func TestGcpConversionResourceNamesRoundTripPreservesEmptyAndDoesNotMutateSource(t *testing.T) {
+	src := &v1alpha3.Gcp{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"keep": "me"}},
+		Spec:       v1alpha3.GcpSpec{Resources: common.Resources{Names: []string{}}},
+	}
+	before := src.DeepCopy()
+	intermediate := &Gcp{}
+	require.NoError(t, intermediate.ConvertFrom(src))
+	assert.Equal(t, before, src)
+
+	result := &v1alpha3.Gcp{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.NotNil(t, result.Spec.Resources.Names)
+	assert.Empty(t, result.Spec.Resources.Names)
+	assert.Equal(t, "me", result.Annotations["keep"])
+}
+
+func TestGcpConversionResourceNamesClearsStaleAnnotation(t *testing.T) {
+	src := &v1alpha3.Gcp{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+			annotationResourceNames: `["old"]`,
+			"keep":                  "me",
+		}},
+	}
+	intermediate := &Gcp{}
+	require.NoError(t, intermediate.ConvertFrom(src))
+
+	result := &v1alpha3.Gcp{}
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Nil(t, result.Spec.Resources.Names)
+	assert.NotContains(t, result.Annotations, annotationResourceNames)
+	assert.Equal(t, "me", result.Annotations["keep"])
+}
+
+func TestGcpConversionResourceNamesDestinationReuseDoesNotRetainStaleNames(t *testing.T) {
+	intermediate := &Gcp{}
+	result := &v1alpha3.Gcp{Spec: v1alpha3.GcpSpec{Resources: common.Resources{Names: []string{"stale"}}}}
+
+	require.NoError(t, intermediate.ConvertTo(result))
+	assert.Nil(t, result.Spec.Resources.Names)
+}
+
 func TestGcpConversion_DefaultPeriodTypeDefaultsToDown(t *testing.T) {
 	// When converting v1alpha1 -> v1alpha3 without the annotation, DefaultPeriodType defaults to "down"
 	src := &Gcp{
