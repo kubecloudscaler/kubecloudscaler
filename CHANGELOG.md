@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.1](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.0...v1.13.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* apply review findings on scalers ([#357](https://github.com/kubecloudscaler/kubecloudscaler/issues/357)) ([e167275](https://github.com/kubecloudscaler/kubecloudscaler/commit/e16727566f30d953b7f5114ad4976f90286a9a14))
+* **deps:** update onsi-group ([#358](https://github.com/kubecloudscaler/kubecloudscaler/issues/358)) ([e567ed6](https://github.com/kubecloudscaler/kubecloudscaler/commit/e567ed61bc8916f2d5f11c18080058b67369e161))
+
 ## [1.13.0](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.12.1...v1.13.0) (2026-12-19)
 
 
