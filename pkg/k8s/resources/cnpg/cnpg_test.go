@@ -247,7 +247,7 @@ var _ = Describe("Cnpg", func() {
 
 			success, failed, err := manager.SetState(ctx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Name).To(Equal("cluster-bad"))
@@ -263,7 +263,7 @@ var _ = Describe("Cnpg", func() {
 
 			success, failed, err := manager.SetState(ctx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Name).To(Equal("cluster-update"))

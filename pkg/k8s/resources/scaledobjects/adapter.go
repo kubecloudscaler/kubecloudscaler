@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/pkg/k8s/resources/base"
 )
@@ -57,17 +56,29 @@ type scaledObjectLister struct {
 }
 
 func (l *scaledObjectLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
+	items, _, err := l.ListWithFailures(ctx, namespace, opts)
+	return items, err
+}
+
+// ListWithFailures returns valid items and conversion failures separately.
+func (l *scaledObjectLister) ListWithFailures(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	items := make([]base.ResourceItem, 0, len(list.Items))
+	var failures []base.ItemFailure
 	for i := range list.Items {
 		item := &list.Items[i]
 		so := &ScaledObject{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, so); err != nil {
-			return nil, fmt.Errorf("convert ScaledObject %s/%s: %w", namespace, item.GetName(), err)
+			failures = append(failures, base.ItemFailure{
+				Namespace: item.GetNamespace(),
+				Name:      item.GetName(),
+				Err:       fmt.Errorf("convert ScaledObject %s/%s: %w", item.GetNamespace(), item.GetName(), err),
+			})
+			continue
 		}
 		items = append(items, &scaledObjectItem{
 			ScaledObject: so,
@@ -75,7 +86,7 @@ func (l *scaledObjectLister) List(ctx context.Context, namespace string, opts me
 		})
 	}
 
-	return items, nil
+	return items, failures, nil
 }
 
 // scaledObjectGetter implements ResourceGetter for KEDA ScaledObjects.
@@ -176,6 +187,6 @@ func setMinMaxReplicas(item base.ResourceItem, minReplicas, maxReplicas *int32) 
 	if !ok {
 		return
 	}
-	s.Spec.MinReplicaCount = ptr.To(ptr.Deref(minReplicas, 0))
+	s.Spec.MinReplicaCount = minReplicas
 	s.Spec.MaxReplicaCount = maxReplicas
 }

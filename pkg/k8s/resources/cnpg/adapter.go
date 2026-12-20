@@ -56,17 +56,29 @@ type clusterLister struct {
 }
 
 func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
+	items, _, err := l.ListWithFailures(ctx, namespace, opts)
+	return items, err
+}
+
+// ListWithFailures returns valid items and conversion failures separately.
+func (l *clusterLister) ListWithFailures(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	items := make([]base.ResourceItem, 0, len(list.Items))
+	var failures []base.ItemFailure
 	for i := range list.Items {
 		item := &list.Items[i]
 		cluster := &Cluster{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, cluster); err != nil {
-			return nil, fmt.Errorf("convert Cluster %s/%s: %w", namespace, item.GetName(), err)
+			failures = append(failures, base.ItemFailure{
+				Namespace: item.GetNamespace(),
+				Name:      item.GetName(),
+				Err:       fmt.Errorf("convert Cluster %s/%s: %w", item.GetNamespace(), item.GetName(), err),
+			})
+			continue
 		}
 		items = append(items, &clusterItem{
 			Cluster:      cluster,
@@ -74,7 +86,7 @@ func (l *clusterLister) List(ctx context.Context, namespace string, opts metaV1.
 		})
 	}
 
-	return items, nil
+	return items, failures, nil
 }
 
 // clusterGetter implements ResourceGetter for CloudNativePG Clusters.

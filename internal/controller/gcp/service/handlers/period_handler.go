@@ -60,6 +60,12 @@ func NewPeriodHandler() service.Handler {
 // Execute implements the Handler interface.
 // It validates periods and determines the current active period.
 func (h *PeriodHandler) Execute(ctx *service.ReconciliationContext) error {
+	if ctx.SkipScaling {
+		if h.next != nil && !ctx.SkipRemaining {
+			return h.next.Execute(ctx)
+		}
+		return nil
+	}
 	scaler := ctx.Scaler
 
 	// Configure resource management settings

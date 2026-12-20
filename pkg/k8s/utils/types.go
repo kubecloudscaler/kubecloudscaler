@@ -16,7 +16,6 @@ type K8sResource struct {
 	ListOptions metaV1.ListOptions
 	Period      *periodPkg.Period `json:"period,omitempty"`
 	Names       []string
-	DryRun      bool
 }
 
 // Config defines the configuration for Kubernetes resource management.
@@ -29,5 +28,4 @@ type Config struct {
 	Period                       *periodPkg.Period     `json:"period,omitempty"`
 	ForceExcludeSystemNamespaces bool                  `json:"forceExcludeSystemNamespaces,omitempty"`
 	Names                        []string              `json:"names,omitempty"`
-	DryRun                       bool                  `json:"dryRun,omitempty"`
 }

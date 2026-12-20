@@ -174,7 +174,6 @@ func (nm *namespaceManager) InitConfig(ctx context.Context, config *Config) (*K8
 	resource := &K8sResource{
 		Period: config.Period,
 		Names:  config.Names,
-		DryRun: config.DryRun,
 	}
 
 	nsList, listOptions, err := nm.PrepareSearch(ctx, config)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	actionsV1alpha1 "github.com/actions/actions-runner-controller/apis/actions.github.com/v1alpha1"
@@ -227,7 +228,7 @@ var _ = Describe("GithubAutoscalingRunnersets", func() {
 
 			success, failed, err := manager.SetState(ctx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Name).To(Equal("rs-bad"))
@@ -243,11 +244,23 @@ var _ = Describe("GithubAutoscalingRunnersets", func() {
 
 			success, failed, err := manager.SetState(ctx)
 
-			Expect(err).ToNot(HaveOccurred())
+			Expect(err).To(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(1))
 			Expect(failed[0].Name).To(Equal("rs-update"))
 			Expect(failed[0].Reason).To(ContainSubstring("update failure"))
+		})
+		It("rejects out-of-range runner counts", func() {
+			mockPeriod.Type = common.PeriodTypeDown
+			rs := newRunnerSet("rs-range", "test-ns", 1, int(int64(math.MaxInt32)+1))
+			setupManager(rs)
+
+			success, failed, err := manager.SetState(ctx)
+
+			Expect(err).To(HaveOccurred())
+			Expect(success).To(BeEmpty())
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Reason).To(ContainSubstring("outside the int32 range"))
 		})
 	})
 

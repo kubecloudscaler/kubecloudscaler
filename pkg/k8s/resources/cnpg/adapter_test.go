@@ -43,6 +43,25 @@ func liveCluster(name, namespace string, annotations map[string]interface{}) *un
 	}
 }
 
+func TestClusterListerListWithFailures(t *testing.T) {
+	scheme := runtime.NewScheme()
+	bad := liveCluster("bad", "test-ns", nil)
+	bad.Object["metadata"].(map[string]interface{})["labels"] = "not-a-map"
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		scheme,
+		map[schema.GroupVersionResource]string{testGVR: "ClusterList"},
+		liveCluster("good", "test-ns", nil),
+		bad,
+	)
+	lister := &clusterLister{client: client.Resource(testGVR)}
+
+	items, failures, err := lister.ListWithFailures(context.Background(), "test-ns", metaV1.ListOptions{})
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
+	require.Len(t, failures, 1)
+	assert.Equal(t, "bad", failures[0].Name)
+}
+
 func TestClusterUpdater_PreservesUnmanagedSpecFields(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, AddToScheme(scheme))

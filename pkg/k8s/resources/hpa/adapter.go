@@ -47,6 +47,9 @@ func (h *hpaItem) SetAnnotations(annotations map[string]string) {
 	h.Annotations = annotations
 }
 
+// RequiresMaxReplicas marks HPA maxReplicas as required during restoration.
+func (h *hpaItem) RequiresMaxReplicas() bool { return true }
+
 // hpaLister implements ResourceLister for HPAs.
 type hpaLister struct {
 	client v2.AutoscalingV2Interface

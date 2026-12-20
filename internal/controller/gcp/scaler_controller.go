@@ -128,7 +128,7 @@ func (r *ScalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		rec.RecordReconcile(metrics.ControllerGcpScaler, metrics.ResultUnclassifiedError, duration)
 		logger.Error().Err(err).Msg("unexpected error during reconciliation")
-		return ctrl.Result{RequeueAfter: utils.ReconcileErrorDuration}, nil
+		return ctrl.Result{}, err
 	}
 
 	// Success: record period and scaling metrics, then reconcile result

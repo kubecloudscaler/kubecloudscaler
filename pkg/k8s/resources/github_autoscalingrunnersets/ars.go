@@ -32,9 +32,9 @@ func (h *GithubAutoscalingRunnersets) SetState(ctx context.Context) ([]common.Sc
 	updater := &runnerSetUpdater{client: h.Client}
 
 	// Create scaling strategy
-	strategy := base.NewMinMaxReplicasStrategy(
+	strategy := base.NewMinMaxReplicasStrategyWithErrorGetter(
 		runnerSetKind,
-		getMinMaxReplicas,
+		getMinMaxReplicasWithError,
 		setMinMaxReplicas,
 		h.Logger,
 		h.AnnotationManager,

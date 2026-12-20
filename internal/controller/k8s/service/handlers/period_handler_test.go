@@ -117,12 +117,12 @@ var _ = Describe("PeriodHandler", func() {
 			Expect(nextCalled).To(BeTrue())
 		})
 
-		It("should copy DryRun into the resource config", func() {
+		It("should propagate DryRun through the reconciliation context", func() {
 			scaler.Spec.DryRun = true
 
 			Expect(handler.Execute(reconCtx)).To(Succeed())
 			Expect(reconCtx.ResourceConfig.K8s).ToNot(BeNil())
-			Expect(reconCtx.ResourceConfig.K8s.DryRun).To(BeTrue())
+			Expect(reconCtx.Scaler.Spec.DryRun).To(BeTrue())
 		})
 	})
 

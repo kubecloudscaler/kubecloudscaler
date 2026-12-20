@@ -104,20 +104,33 @@ func NewProcessor(
 func (p *Processor) ProcessResources(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	scalerStatusSuccess := []common.ScalerStatusSuccess{}
 	scalerStatusFailed := []common.ScalerStatusFailed{}
+	var errs []error
 
-	// List all resources across namespaces
-	list, err := p.listResources(ctx)
+	list, itemFailures, err := p.listResources(ctx)
 	if err != nil {
 		return scalerStatusSuccess, scalerStatusFailed, err
 	}
+	for _, failure := range itemFailures {
+		p.appendFailure(&scalerStatusFailed, failure.Namespace, failure.Name, failure.Err.Error())
+		p.logger.Error().Err(failure.Err).
+			Str("kind", p.strategy.GetKind()).
+			Str("namespace", failure.Namespace).
+			Str("name", failure.Name).
+			Msg("failed to convert resource item")
+		errs = append(errs, failure.Err)
+	}
 
-	// Process each resource. Propagate context cancellation/deadline errors;
-	// other errors are recorded in scalerStatusFailed and processing continues.
 	for _, item := range list {
 		if err := p.processResource(ctx, item, &scalerStatusSuccess, &scalerStatusFailed); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return scalerStatusSuccess, scalerStatusFailed, err
 			}
+			errs = append(errs, err)
+			p.logger.Error().Err(err).
+				Str("kind", p.strategy.GetKind()).
+				Str("namespace", item.GetNamespace()).
+				Str("name", item.GetName()).
+				Msg("failed to process resource")
 		}
 	}
 
@@ -128,32 +141,41 @@ func (p *Processor) ProcessResources(ctx context.Context) ([]common.ScalerStatus
 		Int("failed", len(scalerStatusFailed)).
 		Msg("resources processed")
 
+	if len(errs) > 0 {
+		return scalerStatusSuccess, scalerStatusFailed, errors.Join(errs...)
+	}
 	return scalerStatusSuccess, scalerStatusFailed, nil
 }
 
 // listResources lists all resources across configured namespaces.
-func (p *Processor) listResources(ctx context.Context) ([]ResourceItem, error) {
+func (p *Processor) listResources(ctx context.Context) ([]ResourceItem, []ItemFailure, error) {
 	var allItems []ResourceItem
+	var allFailures []ItemFailure
 
 	for _, ns := range p.resource.NsList {
-		items, err := p.lister.List(ctx, ns, p.resource.ListOptions)
-		if err != nil {
-			// Use plural form for error message to match existing test expectations
-			kindPlural := p.strategy.GetKind() + "s"
-			return nil, fmt.Errorf("error listing %s: %w", kindPlural, err)
+		var items []ResourceItem
+		var failures []ItemFailure
+		var err error
+		if lister, ok := p.lister.(ResourceListerWithFailures); ok {
+			items, failures, err = lister.ListWithFailures(ctx, ns, p.resource.ListOptions)
+		} else {
+			items, err = p.lister.List(ctx, ns, p.resource.ListOptions)
 		}
-
+		if err != nil {
+			kindPlural := p.strategy.GetKind() + "s"
+			return nil, nil, fmt.Errorf("error listing %s: %w", kindPlural, err)
+		}
 		allItems = append(allItems, items...)
+		allFailures = append(allFailures, failures...)
 	}
 
-	// Filter by resource names if specified
 	if len(p.resource.Names) > 0 {
 		allItems = slices.DeleteFunc(allItems, func(item ResourceItem) bool {
 			return !slices.Contains(p.resource.Names, item.GetName())
 		})
 	}
 
-	return allItems, nil
+	return allItems, allFailures, nil
 }
 
 // processResource processes a single resource.
@@ -181,7 +203,7 @@ func (p *Processor) processResource(
 		return nil
 	}
 
-	if p.resource.DryRun {
+	if utils.DryRunFromContext(ctx) {
 		p.appendSuccess(successList, resource.GetNamespace(), item.GetName())
 		return nil
 	}

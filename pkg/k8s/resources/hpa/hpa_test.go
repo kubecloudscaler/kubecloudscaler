@@ -270,7 +270,7 @@ var _ = Describe("HPA", func() {
 
 				success, failed, err := hpaResource.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("hpa"))
@@ -301,7 +301,7 @@ var _ = Describe("HPA", func() {
 
 				success, failed, err := hpaResource.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("hpa"))
@@ -332,12 +332,12 @@ var _ = Describe("HPA", func() {
 
 				success, failed, err := hpaResource.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(BeEmpty())
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Kind).To(Equal("hpa"))
 				Expect(failed[0].Name).To(Equal(testHPA))
-				Expect(failed[0].Reason).To(ContainSubstring("strconv.Atoi"))
+				Expect(failed[0].Reason).To(ContainSubstring("strconv.ParseInt"))
 			})
 		})
 
@@ -394,7 +394,7 @@ var _ = Describe("HPA", func() {
 
 				success, failed, err := hpaResource.SetState(ctx)
 
-				Expect(err).ToNot(HaveOccurred())
+				Expect(err).To(HaveOccurred())
 				Expect(success).To(HaveLen(2))
 				Expect(failed).To(HaveLen(1))
 				Expect(failed[0].Name).To(Equal("hpa2"))

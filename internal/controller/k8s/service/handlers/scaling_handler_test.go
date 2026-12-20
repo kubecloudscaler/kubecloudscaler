@@ -204,7 +204,9 @@ var _ = Describe("ScalingHandler", func() {
 		It("AC19 control: deployments with scaledobjects is still rejected", func() {
 			scaler.Spec.Resources.Types = []common.ResourceKind{common.ResourceDeployments, common.ResourceScaledObjects}
 
-			Expect(handler.Execute(reconCtx)).To(Succeed())
+			err := handler.Execute(reconCtx)
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 
 			Expect(reconCtx.FailedResults).To(ConsistOf(common.ScalerStatusFailed{
 				Kind:   "N/A",
@@ -241,7 +243,9 @@ var _ = Describe("ScalingHandler", func() {
 			}}
 			scaler.Spec.Resources.Types = []common.ResourceKind{common.ResourceAltinityClickHouseInstallations, common.ResourceDeployments}
 
-			Expect(handler.Execute(reconCtx)).To(Succeed())
+			err := handler.Execute(reconCtx)
+			Expect(err).To(HaveOccurred())
+			Expect(service.IsRecoverableError(err)).To(BeTrue())
 
 			Expect(reconCtx.FailedResults).To(HaveLen(1))
 			Expect(reconCtx.FailedResults[0].Kind).To(Equal(string(common.ResourceAltinityClickHouseInstallations)))

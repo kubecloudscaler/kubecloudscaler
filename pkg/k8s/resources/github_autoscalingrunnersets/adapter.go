@@ -65,17 +65,29 @@ type runnerSetLister struct {
 }
 
 func (l *runnerSetLister) List(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, error) {
+	items, _, err := l.ListWithFailures(ctx, namespace, opts)
+	return items, err
+}
+
+// ListWithFailures returns valid items and conversion failures separately.
+func (l *runnerSetLister) ListWithFailures(ctx context.Context, namespace string, opts metaV1.ListOptions) ([]base.ResourceItem, []base.ItemFailure, error) {
 	list, err := l.client.Namespace(namespace).List(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	items := make([]base.ResourceItem, 0, len(list.Items))
+	var failures []base.ItemFailure
 	for i := range list.Items {
 		item := &list.Items[i]
 		runnerSet := &actionsV1alpha1.AutoscalingRunnerSet{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, runnerSet); err != nil {
-			return nil, fmt.Errorf("convert AutoscalingRunnerSet %s/%s: %w", namespace, item.GetName(), err)
+			failures = append(failures, base.ItemFailure{
+				Namespace: item.GetNamespace(),
+				Name:      item.GetName(),
+				Err:       fmt.Errorf("convert AutoscalingRunnerSet %s/%s: %w", item.GetNamespace(), item.GetName(), err),
+			})
+			continue
 		}
 		items = append(items, &runnerSetItem{
 			AutoscalingRunnerSet: runnerSet,
@@ -83,7 +95,7 @@ func (l *runnerSetLister) List(ctx context.Context, namespace string, opts metaV
 		})
 	}
 
-	return items, nil
+	return items, failures, nil
 }
 
 // runnerSetGetter implements ResourceGetter for autoscaling runner sets.
@@ -154,22 +166,28 @@ func (u *runnerSetUpdater) Update(
 
 // getMinMaxReplicas returns the min and max replicas from an autoscaling runner set.
 func getMinMaxReplicas(item base.ResourceItem) (*int32, *int32) {
+	minReplicas, maxReplicas, _ := getMinMaxReplicasWithError(item)
+	return minReplicas, maxReplicas
+}
+
+// getMinMaxReplicasWithError returns bounds and rejects values outside int32 range.
+func getMinMaxReplicasWithError(item base.ResourceItem) (*int32, *int32, error) {
 	r, ok := item.(*runnerSetItem)
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
-	minReplicas := intPtrToInt32Ptr(r.Spec.MinRunners)
+	minReplicas, err := intPtrToInt32PtrWithError(r.Spec.MinRunners)
+	if err != nil {
+		return nil, nil, err
+	}
 	if r.Spec.MaxRunners == nil {
-		return minReplicas, nil
+		return minReplicas, nil, nil
 	}
-	maxVal := *r.Spec.MaxRunners
-	if maxVal > math.MaxInt32 {
-		maxVal = math.MaxInt32
-	} else if maxVal < math.MinInt32 {
-		maxVal = math.MinInt32
+	maxReplicas, err := intPtrToInt32PtrWithError(r.Spec.MaxRunners)
+	if err != nil {
+		return nil, nil, err
 	}
-	maxReplicas := int32(maxVal)
-	return minReplicas, &maxReplicas
+	return minReplicas, maxReplicas, nil
 }
 
 // setMinMaxReplicas sets the min and max replicas on an autoscaling runner set.
@@ -186,19 +204,16 @@ func setMinMaxReplicas(item base.ResourceItem, minReplicas *int32, maxReplicas *
 	r.Spec.MaxRunners = int32ToIntPtr(*maxReplicas)
 }
 
-// intPtrToInt32Ptr converts *int to *int32.
-func intPtrToInt32Ptr(value *int) *int32 {
+// intPtrToInt32PtrWithError converts *int to *int32 without clamping.
+func intPtrToInt32PtrWithError(value *int) (*int32, error) {
 	if value == nil {
-		return nil
+		return nil, nil
 	}
-	v := *value
-	if v > math.MaxInt32 {
-		v = math.MaxInt32
-	} else if v < math.MinInt32 {
-		v = math.MinInt32
+	if *value > math.MaxInt32 || *value < math.MinInt32 {
+		return nil, fmt.Errorf("replica value %d is outside the int32 range", *value)
 	}
-	conv := int32(v)
-	return &conv
+	converted := int32(*value)
+	return &converted, nil
 }
 
 // int32PtrToIntPtr converts *int32 to *int.
