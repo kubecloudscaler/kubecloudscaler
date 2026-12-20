@@ -28,7 +28,7 @@ func validatePeriod(p common.ScalerPeriod, index int) error {
 	if err := p.Validate(); err != nil {
 		return fmt.Errorf("periods[%d]: %w", index, err)
 	}
-	if _, err := periodPkg.New(&p); err != nil {
+	if err := periodPkg.ValidateConfig(&p); err != nil {
 		return fmt.Errorf("periods[%d]: %w", index, err)
 	}
 

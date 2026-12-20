@@ -94,7 +94,7 @@ var _ = Describe("Flow Webhook Validation", func() {
 								Recurring: &common.RecurringPeriod{
 									Days:      []common.DayOfWeek{common.DayMonday},
 									StartTime: "20:00",
-									EndTime:   "06:00",
+									EndTime:   "23:00",
 								},
 							},
 						},

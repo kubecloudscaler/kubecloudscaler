@@ -29,6 +29,7 @@ import (
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
 	kubecloudscalercloudv1alpha3 "github.com/kubecloudscaler/kubecloudscaler/api/v1alpha3"
 	gcpUtils "github.com/kubecloudscaler/kubecloudscaler/pkg/gcp/utils"
+	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 )
 
 // log is for logging in this package.
@@ -241,6 +242,9 @@ func (v *FlowCustomValidator) validateFlowTimings(flow *kubecloudscalercloudv1al
 
 // getPeriodDuration calculates the duration of a period
 func (v *FlowCustomValidator) getPeriodDuration(period *common.ScalerPeriod) (time.Duration, error) {
+	if err := periodPkg.ValidateConfig(period); err != nil {
+		return 0, err
+	}
 	if period.Time.Recurring != nil {
 		startTime, err := time.Parse("15:04", period.Time.Recurring.StartTime)
 		if err != nil {

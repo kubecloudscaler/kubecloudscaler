@@ -1,0 +1,49 @@
+package period
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
+
+	"github.com/kubecloudscaler/kubecloudscaler/api/common"
+)
+
+func TestValidateConfigRejectsOvernightRegardlessOfWeekday(t *testing.T) {
+	for _, day := range []common.DayOfWeek{common.DayMonday, common.DaySunday} {
+		period := &common.ScalerPeriod{
+			Type: common.PeriodTypeDown,
+			Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+				Days:      []common.DayOfWeek{day},
+				StartTime: "22:00",
+				EndTime:   "06:00",
+			}},
+		}
+		require.ErrorIs(t, ValidateConfig(period), ErrStartAfterEnd)
+	}
+}
+
+func TestValidateConfigRejectsInvalidTimezoneAndGracePeriod(t *testing.T) {
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Recurring: &common.RecurringPeriod{
+			Days:        []common.DayOfWeek{common.DayAll},
+			StartTime:   "00:00",
+			EndTime:     "23:59",
+			Timezone:    ptr.To("Not/A_Timezone"),
+			GracePeriod: ptr.To("invalid"),
+		}},
+	}
+	require.Error(t, ValidateConfig(period))
+}
+
+func TestValidateConfigAcceptsValidFixedPeriod(t *testing.T) {
+	period := &common.ScalerPeriod{
+		Type: common.PeriodTypeDown,
+		Time: common.TimePeriod{Fixed: &common.FixedPeriod{
+			StartTime: "2026-01-01 22:00:00",
+			EndTime:   "2026-01-02 06:00:00",
+		}},
+	}
+	require.NoError(t, ValidateConfig(period))
+}
