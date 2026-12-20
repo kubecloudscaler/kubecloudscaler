@@ -137,6 +137,26 @@
       ]
     },
     {
+      "description": "Hugo marks the Hextra theme as indirect in docs/go.mod; Renovate skips indirect Go modules by default",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchFileNames": [
+        "docs/go.mod"
+      ],
+      "matchPackageNames": [
+        "github.com/imfing/hextra"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "enabled": true,
+      "groupName": "docs",
+      "addLabels": [
+        "docs"
+      ]
+    },
+    {
       "matchManagers": [
         "github-actions"
       ],
