@@ -32,6 +32,8 @@ controllerManager:
   replicas: 1
   tolerations: []
   topologySpreadConstraints: []
+extraVolumes: []
+extraVolumeMounts: []
 kubernetesClusterDomain: cluster.local
 metricsService:
   ports:

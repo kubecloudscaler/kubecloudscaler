@@ -14,6 +14,20 @@ This project is inspired by [kube-downscaler](https://codeberg.org/hjacobs/kube-
     helm upgrade --install kubecloudscaler oci://ghcr.io/kubecloudscaler/charts/kubecloudscaler --namespace kubecloudscaler-system --create-namespace
     ```
 
+    Extra volumes can be mounted on the controller Deployment with the top-level `extraVolumes` and `extraVolumeMounts` values.
+    They are appended after the built-in `webhook-certs` volume and mount:
+
+    ```yaml
+    extraVolumes:
+      - name: extra-config
+        configMap:
+          name: my-config
+    extraVolumeMounts:
+      - name: extra-config
+        mountPath: /etc/extra
+        readOnly: true
+    ```
+
 2. **Create a Scaler Custom Resource (CR)**
 
     ```yaml

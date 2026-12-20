@@ -202,9 +202,12 @@ deploy: manifests generate kustomize ## Deploy controller to the K8s cluster spe
 undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	$(KUSTOMIZE) build config/default | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
 
+# Helmify copies kustomize volumes as-is and drops the Helm-only extraVolumes/extraVolumeMounts values,
+# so hack/helm-extra-volumes.go restores them after each regeneration.
 .PHONY: helm
 helm: manifests generate kustomize helmify
 	$(KUSTOMIZE) build config/default | $(HELMIFY) -generate-defaults helm
+	go run ./hack/helm-extra-volumes.go helm
 
 .PHONY: doc
 doc: manifests generate api2md

@@ -1,0 +1,28 @@
+name: Helm Chart
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "helm/**"
+      - "hack/helm-extra-volumes.go"
+      - ".github/workflows/helm-chart.yml"
+
+jobs:
+  render:
+    name: Render extra volumes
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Render chart with extraVolumes
+        run: |
+          out=$(helm template kubecloudscaler helm \
+            --set 'extraVolumes[0].name=extra' \
+            --set 'extraVolumes[0].emptyDir.medium=Memory' \
+            --set 'extraVolumeMounts[0].name=extra' \
+            --set 'extraVolumeMounts[0].mountPath=/extra')
+          grep -q 'mountPath: /extra' <<<"$out" || { echo "extraVolumeMounts not rendered"; exit 1; }
+          grep -q 'medium: Memory' <<<"$out" || { echo "extraVolumes not rendered"; exit 1; }
