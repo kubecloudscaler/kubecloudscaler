@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.2](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.1...v1.13.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* embed tzdata and keep Helm extra volumes ([#362](https://github.com/kubecloudscaler/kubecloudscaler/issues/362)) ([f265621](https://github.com/kubecloudscaler/kubecloudscaler/commit/f265621b9e36b06e5b741481d6c415f36868e66d))
+
 ## [1.13.1](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.0...v1.13.1) (2026-12-20)
 
 
