@@ -20,8 +20,9 @@ import (
 const (
 	// SundayIndex represents Sunday in the week days slice (index 7).
 	SundayIndex = 7
-	// EndTimeInclusiveSeconds is added to make end time inclusive.
-	EndTimeInclusiveSeconds = 59
+	// EndTimeInclusiveSeconds advances a recurring HH:MM end to the next minute so the
+	// whole end minute stays inside the half-open window [start, next minute).
+	EndTimeInclusiveSeconds = 60
 	midnightEndTime         = "00:00"
 	endOfDayTime            = "23:59"
 )
@@ -206,7 +207,7 @@ func isPeriodActive(
 		return false, time.Time{}, time.Time{}, nil, ErrZeroPeriodDuration
 	}
 	if periodType == PeriodRecurringName {
-		endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds) // end time is inclusive, so we add 59 seconds
+		endTime = endTime.Add(time.Second * EndTimeInclusiveSeconds)
 	}
 
 	// Midnight-crossing periods (e.g. startTime="22:00", endTime="07:00") are intentionally
@@ -219,6 +220,10 @@ func isPeriodActive(
 	}
 
 	isActive := localTime.After(startTime) && localTime.Before(endTime)
+	if periodType == PeriodRecurringName {
+		// Recurring HH:MM bounds are inclusive at start and exclusive at the next minute.
+		isActive = !localTime.Before(startTime) && localTime.Before(endTime)
+	}
 	if ptr.Deref(period.Reverse, false) {
 		isActive = !isActive
 	}

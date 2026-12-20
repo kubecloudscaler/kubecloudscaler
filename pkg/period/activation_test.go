@@ -162,15 +162,15 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 		}),
 
 		// 12. Edge cases: exactly at start time and exactly at end time
-		// isActive uses After(start) && Before(end), so exactly at start => NOT active
+		// Recurring windows are half-open [start, next minute): start is inclusive.
 		Entry("exactly at start time (Mon 08:00:00)", testCase{
 			name:     "exactly-at-start",
 			now:      monday(8),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
-			expected: false,
+			expected: true,
 		}),
-		// End time 18:00 becomes 18:00:59; now=18:00:00 is Before(18:00:59) and After(08:00) => active
-		Entry("exactly at end time (Mon 18:00:00, endTime inclusive +59s)", testCase{
+		// End time 18:00 covers the whole 18:00 minute; now=18:00:00 is inside [08:00, 18:01).
+		Entry("exactly at end time (Mon 18:00:00, endTime inclusive of that minute)", testCase{
 			name:     "exactly-at-end",
 			now:      monday(18),
 			period:   makeRecurring([]common.DayOfWeek{common.DayMonday}, "08:00", "18:00"),
@@ -206,7 +206,7 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			expected: false,
 		}),
 
-		// EndTime 00:00 treated as 23:59 (+59s = 23:59:59)
+		// EndTime 00:00 treated as 23:59, exclusive bound midnight
 		Entry("endTime 00:00 means end of day, active at 22:00", testCase{
 			name:     "end-midnight-active",
 			now:      monday(22),
@@ -423,10 +423,10 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 
 	Describe("reverse as overnight workaround", func() {
 		// To achieve 22:00-07:00 effect, use reverse on 07:00-22:00
-		// reverse=true: isActive = !( After(07:00) && Before(22:00:59) )
-		// At 23:00 Mon: After(07:00)=true, Before(22:00:59)=false => normal=false => reversed=true
-		// At 02:00 Mon: After(07:00)=false => normal=false => reversed=true
-		// At 10:00 Mon: After(07:00)=true, Before(22:00:59)=true => normal=true => reversed=false
+		// reverse=true: isActive = !( !Before(07:00) && Before(22:01:00) )
+		// At 23:00 Mon: inside daytime window is false => reversed=true
+		// At 02:00 Mon: before 07:00 => normal=false => reversed=true
+		// At 10:00 Mon: inside [07:00, 22:01) => normal=true => reversed=false
 
 		DescribeTable("reverse simulates overnight",
 			func(tc testCase) {
@@ -474,10 +474,34 @@ var _ = Describe("Period Activation (IsActive with time injection)", func() {
 			// StartTime should be 2026-03-09 08:30:00 UTC
 			Expect(result.StartTime.Hour()).To(Equal(8))
 			Expect(result.StartTime.Minute()).To(Equal(30))
-			// EndTime should be 2026-03-09 17:45:59 UTC (inclusive +59s)
+			// EndTime is the exclusive next-minute bound: 2026-03-09 17:46:00 UTC
 			Expect(result.EndTime.Hour()).To(Equal(17))
-			Expect(result.EndTime.Minute()).To(Equal(45))
-			Expect(result.EndTime.Second()).To(Equal(59))
+			Expect(result.EndTime.Minute()).To(Equal(46))
+			Expect(result.EndTime.Second()).To(Equal(0))
 		})
 	})
+
+	DescribeTable("back-to-back recurring periods stay contiguous across midnight",
+		func(now time.Time, eveningActive, nightActive bool) {
+			evening := makeRecurring([]common.DayOfWeek{common.DayAll}, "21:00", "23:59")
+			night := makeRecurring([]common.DayOfWeek{common.DayAll}, "00:00", "04:59")
+			clock := fakeClock{now: now}
+
+			eveningResult, err := period.NewWithClock(evening, clock)
+			Expect(err).ToNot(HaveOccurred())
+			nightResult, err := period.NewWithClock(night, clock)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(eveningResult.IsActive).To(Equal(eveningActive))
+			Expect(nightResult.IsActive).To(Equal(nightActive))
+		},
+		Entry("evening still active at 23:59:59.0",
+			time.Date(2026, 3, 9, 23, 59, 59, 0, utc), true, false),
+		Entry("evening still active at 23:59:59.5",
+			time.Date(2026, 3, 9, 23, 59, 59, 500000000, utc), true, false),
+		Entry("night starts at 00:00:00.0",
+			time.Date(2026, 3, 10, 0, 0, 0, 0, utc), false, true),
+		Entry("night active at 00:00:00.5",
+			time.Date(2026, 3, 10, 0, 0, 0, 500000000, utc), false, true),
+	)
 })

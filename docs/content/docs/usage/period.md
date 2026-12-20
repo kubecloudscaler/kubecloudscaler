@@ -13,7 +13,7 @@ Periods define when and how your resources should be scaled. Each scaler (K8s, G
 - **Named Periods**: Use the optional `name` field to identify periods, especially when referencing them in Flow resources
 - **Reverse Mode**: Use the `reverse` field to invert period logic -- making it inactive during the specified time range and active outside of it
 - **One-time Scaling**: Set `once: true` to apply scaling only when entering or leaving a time range, preventing interference with manual scaling
-- **Inclusive End Time**: The `endTime` is inclusive, meaning a period remains active until the last second before the specified end time (e.g., `endTime: "00:00"` stays active until `23:59:59`)
+- **Inclusive End Time**: For recurring periods, `endTime` covers that entire minute. A window stays active from `startTime` inclusive until the following minute exclusive (e.g., `endTime: "23:59"` stays active through `23:59:59`, and `endTime: "00:00"` stays active until midnight). Back-to-back windows such as `21:00`–`23:59` then `00:00`–`04:59` are contiguous.
 - **Same-day Periods Only**: For recurring periods, `startTime` and `endTime` must both fall within the same calendar day. Midnight-crossing ranges (e.g. `startTime: "22:00"`, `endTime: "07:00"`) are **not supported** and will return a configuration error. Use `reverse: true` on the equivalent daytime window to achieve the same result (see example below).
 
 > [!WARNING]
@@ -21,7 +21,7 @@ Periods define when and how your resources should be scaled. Each scaler (K8s, G
 
 > [!NOTE]
 > For recurring periods, `startTime: "00:00"` and `endTime: "00:00"` is a full-day window
-> ending at `23:59:59`; other equal start/end values are rejected with a zero-duration error.
+> ending at midnight; other equal start/end values are rejected with a zero-duration error.
 
 > [!NOTE]
 > When `once` is enabled, KubeCloudScaler will only scale resources when transitioning into or out of the specified time range. Manual scaling operations will not be overridden.
