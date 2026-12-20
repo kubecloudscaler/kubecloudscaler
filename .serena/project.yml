@@ -1,5 +1,5 @@
 # the name by which the project can be referenced within Serena/when chatting with the LLM.
-project_name: "check-main"
+project_name: "kubecloudscaler"
 
 # list of language servers to start when using the LSP backend; choose from:
 #   ada                    al                     angular                ansible                astro
@@ -62,7 +62,7 @@ activation_command_timeout: 180.0
 # line ending convention to use when writing source files.
 # Possible values: unset (use global setting), "lf", "crlf", or "native" (platform default)
 # This does not affect Serena's own files (e.g. memories and configuration files), which always use native line endings.
-line_ending:
+line_ending: lf
 
 # The language backend to use for this project.
 # If not set, the global setting from serena_config.yml is used.
@@ -83,7 +83,24 @@ ignore_all_files_in_gitignore: true
 # Maps the language key to the options.
 # The settings are considered only if the project is trusted (see global configuration to define trusted projects).
 # See https://oraios.github.io/serena/02-usage/050_configuration.html#language-server-specific-settings
-ls_specific_settings: {}
+ls_specific_settings:
+  go:
+    gopls_settings:
+      staticcheck: true
+      analyses:
+        unusedparams: true
+        unusedwrite: true
+        unusedvariable: true
+        nilness: true
+        shadow: true
+        ST1003: true
+      directoryFilters:
+        - "-docs"
+        - "-bin"
+        - "-helm"
+        - "-dist"
+        - "-tmp"
+        - "-local"
 
 # list of workspace folder paths (LSP backend only).
 # These folders will be used to build up Serena's symbol index.
@@ -118,7 +135,17 @@ ls_additional_workspace_folders: []
 #     - "**/bin/**"
 #     - "**/obj/**"
 # Note: global ignored_paths from serena_config.yml are also applied additively.
-ignored_paths: []
+ignored_paths:
+- "bin/**"
+- "docs/**"
+- "helm/**"
+- "dist/**"
+- "tmp/**"
+- "local/**"
+- "**/zz_generated*.go"
+- "coverage.out"
+- "coverage.html"
+- "cover.out"
 
 # whether the project is in read-only mode
 # If set to true, all editing tools will be disabled and attempts to use them will result in an error
@@ -166,7 +193,13 @@ added_modes:
 
 # initial prompt for the project. It will always be given to the LLM upon activating the project
 # (contrary to the memories, which are loaded on demand).
-initial_prompt: ""
+initial_prompt: |
+  KubeCloudScaler is a cluster-scoped Kubernetes operator. Read `mem:core` first, then the focused memories it references.
+  Go module: github.com/kubecloudscaler/kubecloudscaler. Storage CRD version: v1alpha3.
+  Reconcile() must stay free of business logic; use the handler chain.
+  Prefer Patch/SSA over Update. Never log secrets. App logs use zerolog.
+  Ignore generated `zz_generated*.go`, `docs/`, `helm/`, and `bin/` unless the task is specifically about them.
+  After Go changes: `make test` then `make lint`. CRD type/comment changes also need `make generate && make manifests`.
 
 # time budget (seconds) per tool call for the retrieval of additional symbol information
 # such as docstrings or parameter information.
