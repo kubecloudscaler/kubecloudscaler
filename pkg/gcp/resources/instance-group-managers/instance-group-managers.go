@@ -228,7 +228,7 @@ func (c *InstanceGroupManagers) processMIG(
 		return []common.ScalerStatusSuccess{status}, nil
 	}
 
-	if c.Config.DryRun {
+	if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
 		status.Comment = "Dry run mode"
 		c.logger().Info().
 			Str("mig", statusName).

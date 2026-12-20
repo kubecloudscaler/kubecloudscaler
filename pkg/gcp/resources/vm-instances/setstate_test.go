@@ -7,6 +7,7 @@ import (
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	"github.com/kubecloudscaler/kubecloudscaler/api/common"
@@ -103,6 +104,76 @@ var _ = Describe("VMInstances.SetState", func() {
 		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/keep-vm/stop")).To(HaveLen(1))
 		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/skip-vm/stop")).To(BeEmpty())
 	})
+
+	It("reports configured names that are not found", func() {
+		fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+			instance("standalone-vm", ""),
+		}})
+		cfg.Names = []string{"missing-vm"}
+
+		vm, err := New(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		success, failed, err := vm.SetState(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(success).To(BeEmpty())
+		Expect(failed).To(HaveLen(1))
+		Expect(failed[0].Name).To(Equal("missing-vm"))
+		Expect(failed[0].Reason).To(ContainSubstring("not found"))
+	})
+
+	It("applies names and label selectors together", func() {
+		matching := instance("matching-vm", "")
+		matching.Labels = map[string]string{"env": "dev"}
+		fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{matching}})
+		fake.Handle(http.MethodPost, zonePath+"/instances/matching-vm/stop", &computepb.Operation{Name: ptr.To("op-match")})
+		cfg.Names = []string{"matching-vm", "missing-vm"}
+		cfg.LabelSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"env": "dev"}}
+
+		vm, err := New(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		_, failed, err := vm.SetState(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failed).To(HaveLen(1))
+		Expect(failed[0].Name).To(Equal("missing-vm"))
+		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/matching-vm/stop")).To(HaveLen(1))
+	})
+
+	It("honors dry-run from context", func() {
+		fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+			instance("dry-vm", ""),
+		}})
+		fake.Handle(http.MethodPost, zonePath+"/instances/dry-vm/stop", &computepb.Operation{Name: ptr.To("op-dry")})
+		cfg.DryRun = false
+
+		vm, err := New(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		_, _, err = vm.SetState(utils.WithDryRun(ctx, true))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.Requests(http.MethodPost, zonePath+"/instances/dry-vm/stop")).To(BeEmpty())
+	})
+
+	DescribeTable("records transitional instances without mutation",
+		func(status string) {
+			transitioning := instance("transition-"+status, "")
+			transitioning.Status = ptr.To(status)
+			fake.Handle(http.MethodGet, zonePath+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{transitioning}})
+
+			vm, err := New(ctx, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			success, failed, err := vm.SetState(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(BeEmpty())
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Reason).ToNot(BeEmpty())
+			Expect(fake.Requests(http.MethodPost, zonePath+"/instances/transition-"+status+"/stop")).To(BeEmpty())
+		},
+		Entry("provisioning", "PROVISIONING"),
+		Entry("staging", "STAGING"),
+		Entry("stopping", "STOPPING"),
+		Entry("starting", "STARTING"),
+		Entry("suspending", "SUSPENDING"),
+		Entry("repairing", "REPAIRING"),
+	)
 
 	It("records transitioning instances as failed so restore is retried", func() {
 		stopping := instance("stopping-vm", "")

@@ -18,6 +18,14 @@ const (
 	InstanceStopping = "STOPPING"
 	// InstanceStarting is the GCP instance starting state.
 	InstanceStarting = "STARTING"
+	// InstanceProvisioning is the GCP instance provisioning state.
+	InstanceProvisioning = "PROVISIONING"
+	// InstanceStaging is the GCP instance staging state.
+	InstanceStaging = "STAGING"
+	// InstanceSuspending is the GCP instance suspending state.
+	InstanceSuspending = "SUSPENDING"
+	// InstanceRepairing is the GCP instance repairing state.
+	InstanceRepairing = "REPAIRING"
 
 	// operationTimeout is the timeout for GCP zone operation polling.
 	operationTimeout = 5 * time.Minute

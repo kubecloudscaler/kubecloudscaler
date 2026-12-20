@@ -39,12 +39,28 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 		})
 	}
 
+	foundNames := make(map[string]bool, len(filteredInstances))
+	for _, instance := range filteredInstances {
+		foundNames[instance.GetName()] = true
+	}
+	for _, name := range c.Config.Names {
+		if !foundNames[name] {
+			failed = append(failed, common.ScalerStatusFailed{
+				Kind:   computeInstanceKind,
+				Name:   name,
+				Reason: fmt.Sprintf("instance %q not found in project %s region %s or excluded by label selector", name, c.Config.ProjectID, c.Config.Region),
+			})
+		}
+	}
+
 	if len(filteredInstances) == 0 {
-		success = append(success, common.ScalerStatusSuccess{
-			Kind:    computeInstanceKind,
-			Name:    "",
-			Comment: "No instances found with the label selector",
-		})
+		if len(c.Config.Names) == 0 {
+			success = append(success, common.ScalerStatusSuccess{
+				Kind:    computeInstanceKind,
+				Name:    "",
+				Comment: "No instances found with the label selector",
+			})
+		}
 		return success, failed, nil
 	}
 
@@ -92,7 +108,7 @@ func (c *VMInstances) SetState(ctx context.Context) ([]common.ScalerStatusSucces
 			continue
 		}
 
-		if c.Config.DryRun {
+		if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
 			status.Comment = "Dry run mode"
 			success = append(success, status)
 			continue
