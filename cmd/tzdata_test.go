@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,7 @@ func TestControllerEmbedsIANATimezoneData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list -deps: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "time/tzdata") {
-		t.Fatal("controller binary must import time/tzdata so IANA zones load without host zoneinfo")
+	if !slices.Contains(strings.Fields(string(out)), "time/tzdata") {
+		t.Fatal("controller deps must include time/tzdata (via pkg/period) so IANA zones load without host zoneinfo")
 	}
 }

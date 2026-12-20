@@ -1,6 +1,7 @@
 //go:build ignore
 
-// helm-extra-volumes restores Helm extraVolumes after helmify regenerates the chart
+// helm-extra-volumes restores the Helm-only extraVolumes and extraVolumeMounts values
+// (values.yaml keys and Deployment template blocks) after helmify regenerates the chart
 // from kustomize. Helmify copies concrete Deployment volumes and cannot emit these values.
 package main
 
@@ -13,10 +14,9 @@ import (
 )
 
 type insertion struct {
-	present string // skip when the file already contains this
-	anchor  string // insert snippet next to this text
+	anchor  string // first occurrence gets the snippet; error if absent
 	before  bool   // insert before anchor instead of after
-	snippet string
+	snippet string // text inserted verbatim
 }
 
 func main() {
@@ -27,19 +27,17 @@ func main() {
 		chartDir = os.Args[1]
 	}
 	if err := patch(filepath.Join(chartDir, "values.yaml"), insertion{
-		present: "\nextraVolumes:",
-		anchor:  "kubernetesClusterDomain:",
+		// Leading "\n" pins the anchor to a top-level key.
+		anchor:  "\nkubernetesClusterDomain:",
 		before:  true,
-		snippet: "extraVolumes: []\nextraVolumeMounts: []\n",
+		snippet: "\nextraVolumes: []\nextraVolumeMounts: []",
 	}); err != nil {
 		log.Fatal(err)
 	}
 	if err := patch(filepath.Join(chartDir, "templates", "deployment.yaml"), insertion{
-		present: ".Values.extraVolumeMounts",
 		anchor:  "          name: webhook-certs\n          readOnly: true\n",
 		snippet: withValues("extraVolumeMounts", 8),
 	}, insertion{
-		present: ".Values.extraVolumes",
 		anchor:  "          secretName: webhook-server-cert\n",
 		snippet: withValues("extraVolumes", 6),
 	}); err != nil {
@@ -52,24 +50,35 @@ func withValues(key string, indent int) string {
 	return fmt.Sprintf("%[1]s{{- with .Values.%[2]s }}\n%[1]s{{- toYaml . | nindent %[3]d }}\n%[1]s{{- end }}\n", pad, key, indent)
 }
 
+// patch inserts each snippet at its anchor. A snippet already in place is skipped;
+// a snippet found anywhere else means the anchor drifted, which is an error.
 func patch(path string, inserts ...insertion) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("read %s: %w", path, err)
 	}
 	text := string(data)
 	for _, in := range inserts {
-		if strings.Contains("\n"+text, in.present) {
-			continue
+		patched := in.anchor + in.snippet
+		if in.before {
+			patched = in.snippet + in.anchor
 		}
-		if !strings.Contains(text, in.anchor) {
+		switch {
+		case strings.Contains(text, patched):
+			continue
+		case strings.Contains(text, in.snippet):
+			return fmt.Errorf("%s: snippet present but not at anchor %q", path, in.anchor)
+		case !strings.Contains(text, in.anchor):
 			return fmt.Errorf("%s: missing anchor %q", path, in.anchor)
 		}
-		replacement := in.anchor + in.snippet
-		if in.before {
-			replacement = in.snippet + in.anchor
-		}
-		text = strings.Replace(text, in.anchor, replacement, 1)
+		text = strings.Replace(text, in.anchor, patched, 1)
+		log.Printf("%s: inserted at %q", path, strings.TrimSpace(in.anchor))
 	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	if text == string(data) {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
 }
