@@ -28,8 +28,8 @@ github.com/AzureAD/microsoft-authentication-library-for-go v1.10.1 h1:0O6j18nQDo
 github.com/AzureAD/microsoft-authentication-library-for-go v1.10.1/go.mod h1:xdYAf5bjkOpsd3auA8riiJW4vneBubt9caavL7626jQ=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
 github.com/Masterminds/semver/v3 v3.5.0/go.mod h1:4V+yj/TJE1HU9XfppCwVMZq3I84lprf4nC11bSS5beM=
-github.com/actions/actions-runner-controller v0.27.7-0.20261218104035-98a91128d222 h1:f/AOPHwFDBov3Cei5vwDHcd1AiSVlgQ7lxbO4KpgCyo=
-github.com/actions/actions-runner-controller v0.27.7-0.20261218104035-98a91128d222/go.mod h1:Y6Wcirr2HLeuo6FC3CDDAeDgA2OxU589LkMZ403U7T0=
+github.com/actions/actions-runner-controller v0.27.7-0.20261225090815-177dda4d6f04 h1:F5nmE1Ac6ImHjtRHKNKRBI3YGvyFMvj5mc495wK5Eqc=
+github.com/actions/actions-runner-controller v0.27.7-0.20261225090815-177dda4d6f04/go.mod h1:Y6Wcirr2HLeuo6FC3CDDAeDgA2OxU589LkMZ403U7T0=
 github.com/antlr4-go/antlr/v4 v4.13.1 h1:SqQKkuVZ+zWkMMNkjy5FZe5mr5WURWnlpmOuzYWrPrQ=
 github.com/antlr4-go/antlr/v4 v4.13.1/go.mod h1:GKmUxMtwp6ZgGwZSva4eWPC5mS6vUAmOABFgjdkM7Nw=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
