@@ -2,10 +2,12 @@
 package instancegroupmanagers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	compute "cloud.google.com/go/compute/apiv1"
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
@@ -23,6 +25,11 @@ const (
 	// managedInstanceActionNone is the CurrentAction value when the MIG has no pending work on an instance.
 	managedInstanceActionNone = "NONE"
 
+	// targetShapeEven is the default regional MIG target distribution shape.
+	targetShapeEven = "EVEN"
+	// redistributionNone is the instanceRedistributionType that lets a regional EVEN MIG stop or start specific instances.
+	redistributionNone = "NONE"
+
 	// migGetPermission is the IAM permission required by instanceGroupManagers.listManagedInstances.
 	migGetPermission = "compute.instanceGroupManagers.get"
 	// migListPermission is the IAM permission required by instanceGroupManagers.list.
@@ -38,9 +45,10 @@ const (
 //     the selector (matchLabels only). Every managed instance of each discovered MIG is scaled,
 //     not only the labeled ones.
 //   - Names set: enumerate the zonal MIGs of every zone and the regional MIGs of the region,
-//     and keep those whose name is listed.
+//     and keep those whose name is listed. A name matching several MIGs is reported as ambiguous.
 //
-// Zonal and regional MIGs are both supported.
+// Zonal and regional MIGs are both supported; regional ones only when the ClientSet carries a
+// RegionInstanceGroupManagers client, otherwise they are reported as skipped.
 func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	success := make([]common.ScalerStatusSuccess, 0)
 	failed := make([]common.ScalerStatusFailed, 0)
@@ -89,16 +97,26 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 	return success, failed, nil
 }
 
+// regionalSupported reports whether the ClientSet can reach regional MIGs.
+func (c *InstanceGroupManagers) regionalSupported() bool {
+	return c.Config.Client.RegionInstanceGroupManagers != nil
+}
+
 // discoverByLabels resolves the zonal and regional MIGs owning the instances matched by Config.LabelSelector.
-// Matched standalone instances are reported as one failed entry, since they will not be scaled, and so is each
-// instance whose created-by names a MIG outside the configured project or region.
+// Matched standalone instances are reported as one failed entry, since they will not be scaled, and so are
+// regional MIG members when regional MIGs are not supported, and each instance whose created-by names a MIG
+// outside the configured region or its zones.
 // The returned claims let processMIG check that the claiming instances are really managed by each MIG.
 func (c *InstanceGroupManagers) discoverByLabels(
 	ctx context.Context,
 	zones []string,
 ) ([]gcpUtils.MIGRef, map[gcpUtils.MIGRef][]*computepb.Instance, []common.ScalerStatusFailed, error) {
-	discovery, err := gcpUtils.GetMIGNamesFromInstanceLabels(
-		ctx, c.Config.Client, c.Config.ProjectID, c.Config.Region, zones, c.Config.LabelSelector,
+	region := ""
+	if c.regionalSupported() {
+		region = c.Config.Region
+	}
+	discovery, err := gcpUtils.DiscoverMIGsFromInstanceLabels(
+		ctx, c.Config.Client, c.Config.ProjectID, region, zones, c.Config.LabelSelector,
 	)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to discover MIGs from instance labels: %w", err)
@@ -106,11 +124,23 @@ func (c *InstanceGroupManagers) discoverByLabels(
 
 	var failed []common.ScalerStatusFailed
 	for _, name := range discovery.Rejected {
-		c.logger().Warn().Str("instance", name).Msg("created-by names a MIG outside the configured project or region")
+		c.logger().Warn().Str("instance", name).Msg("created-by names a MIG outside the configured region or its zones")
 		failed = append(failed, common.ScalerStatusFailed{
 			Kind:   migKind,
 			Name:   name,
-			Reason: "created-by names a MIG outside the configured project or region; skipped",
+			Reason: "created-by names a MIG outside the configured region or its zones; skipped",
+		})
+	}
+
+	if discovery.SkippedRegional > 0 {
+		c.logger().Warn().Int("skippedRegional", discovery.SkippedRegional).
+			Msg("labeled instances of regional MIGs are not scaled: no RegionInstanceGroupManagers client")
+		failed = append(failed, common.ScalerStatusFailed{
+			Kind: migKind,
+			Reason: fmt.Sprintf(
+				"%d labeled instance(s) belong to a regional MIG and were not scaled: no RegionInstanceGroupManagers client",
+				discovery.SkippedRegional,
+			),
 		})
 	}
 
@@ -134,52 +164,97 @@ func (c *InstanceGroupManagers) discoverByLabels(
 // and keeps those named in Config.Names.
 // Every location is listed before any mutation, so a list error cannot drop already-applied successes.
 // A location that cannot be listed is reported as failed and the others are still processed;
-// an error is returned only when every location fails.
+// an error is returned only when every location fails. A region list failure is only logged when every
+// name resolved in a zone, since it then cannot hide a missing MIG (it can still hide a same-name regional one).
 func (c *InstanceGroupManagers) discoverByNames(
 	ctx context.Context,
 	zones []string,
 ) ([]gcpUtils.MIGRef, []common.ScalerStatusFailed, error) {
-	var (
-		targets  []gcpUtils.MIGRef
-		failed   []common.ScalerStatusFailed
-		listErrs []error
-	)
 	locations := make([]gcpUtils.MIGRef, 0, len(zones)+1)
 	for _, zone := range zones {
 		locations = append(locations, gcpUtils.MIGRef{Zone: zone})
 	}
-	locations = append(locations, gcpUtils.MIGRef{Region: c.Config.Region})
+	if c.regionalSupported() {
+		locations = append(locations, gcpUtils.MIGRef{Region: c.Config.Region})
+	}
 
+	var (
+		found       []gcpUtils.MIGRef
+		listErrs    []error
+		listFailed  []common.ScalerStatusFailed
+		regionError error
+	)
 	for _, loc := range locations {
 		migs, err := c.listMIGs(ctx, loc)
 		if err != nil {
 			listErrs = append(listErrs, err)
-			failed = append(failed, common.ScalerStatusFailed{Kind: migKind, Name: loc.Location(), Reason: err.Error()})
+			if loc.IsRegional() {
+				regionError = err
+			} else {
+				listFailed = append(listFailed, common.ScalerStatusFailed{Kind: migKind, Name: loc.Location(), Reason: err.Error()})
+			}
 			c.logger().Error().Err(err).Str("location", loc.Location()).Msg("failed to list instance group managers")
 			continue
 		}
 		for _, mig := range migs {
 			ref := loc
 			ref.Name = mig.GetName()
-			targets = append(targets, ref)
+			found = append(found, ref)
 		}
 	}
 	if len(listErrs) == len(locations) {
 		return nil, nil, fmt.Errorf("failed to list instance group managers in every zone and region: %w", errors.Join(listErrs...))
 	}
 
+	targets, unresolved := c.resolveNames(found, len(listErrs) > 0)
+	if regionError != nil && len(unresolved) > 0 {
+		listFailed = append(listFailed, common.ScalerStatusFailed{Kind: migKind, Name: c.Config.Region, Reason: regionError.Error()})
+	}
+	return targets, append(listFailed, unresolved...), nil
+}
+
+// resolveNames maps each configured name to exactly one listed MIG. A name with no match is reported as not
+// found, and a name matching several MIGs (zonal and regional, or several zones) as ambiguous, without mutating any.
+func (c *InstanceGroupManagers) resolveNames(
+	found []gcpUtils.MIGRef,
+	partialList bool,
+) ([]gcpUtils.MIGRef, []common.ScalerStatusFailed) {
 	notFoundReason := "MIG not found in region or its zones (check name/region)"
-	if len(listErrs) > 0 {
+	if partialList {
 		notFoundReason += "; some locations could not be listed"
 	}
-	for _, name := range c.Config.Names {
-		if !slices.ContainsFunc(targets, func(t gcpUtils.MIGRef) bool { return t.Name == name }) {
+
+	var (
+		targets []gcpUtils.MIGRef
+		failed  []common.ScalerStatusFailed
+	)
+	for i, name := range c.Config.Names {
+		if slices.Contains(c.Config.Names[:i], name) {
+			continue
+		}
+		var matches []string
+		for _, ref := range found {
+			if ref.Name == name {
+				matches = append(matches, ref.Location())
+				targets = append(targets, ref)
+			}
+		}
+		switch len(matches) {
+		case 0:
 			failed = append(failed, common.ScalerStatusFailed{Kind: migKind, Name: name, Reason: notFoundReason})
 			c.logger().Warn().Str("mig", name).Msg("configured MIG name not found")
+		case 1:
+		default:
+			targets = targets[:len(targets)-len(matches)]
+			failed = append(failed, common.ScalerStatusFailed{
+				Kind:   migKind,
+				Name:   name,
+				Reason: fmt.Sprintf("ambiguous MIG name: found in %s; none scaled", strings.Join(matches, ", ")),
+			})
+			c.logger().Warn().Str("mig", name).Strs("locations", matches).Msg("ambiguous MIG name")
 		}
 	}
-
-	return targets, failed, nil
+	return targets, failed
 }
 
 // listMIGs lists all MIGs of the zone or region of loc and filters by Config.Names when set.
@@ -245,7 +320,7 @@ func (c *InstanceGroupManagers) processMIG(
 
 	instances, err := c.listManagedInstances(ctx, ref)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if isCancellation(err) {
 			return nil, nil, err
 		}
 		return nil, fail(err, "failed to list MIG managed instances"), nil
@@ -270,6 +345,13 @@ func (c *InstanceGroupManagers) processMIG(
 		return []common.ScalerStatusSuccess{status}, unverified, nil
 	}
 
+	if err := c.checkRedistribution(ctx, ref); err != nil {
+		if isCancellation(err) {
+			return nil, nil, err
+		}
+		return nil, append(unverified, fail(err, "regional MIG does not allow stopping or starting specific instances")...), nil
+	}
+
 	if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
 		status.Comment = "Dry run mode"
 		c.logger().Info().
@@ -281,7 +363,7 @@ func (c *InstanceGroupManagers) processMIG(
 
 	status.Comment, err = c.applyMIGState(ctx, ref, desiredState, toChange)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if isCancellation(err) {
 			return nil, nil, err
 		}
 		return nil, append(unverified, fail(err, "failed to apply MIG state")...), nil
@@ -319,6 +401,31 @@ func (c *InstanceGroupManagers) verifyClaims(
 		})
 	}
 	return unverified, verified
+}
+
+// checkRedistribution fails for a regional MIG that GCP will not let stop or start specific instances:
+// an EVEN target shape (the default) with proactive instance redistribution (the regional default).
+func (c *InstanceGroupManagers) checkRedistribution(ctx context.Context, ref gcpUtils.MIGRef) error {
+	if !ref.IsRegional() {
+		return nil
+	}
+	mig, err := c.Config.Client.RegionInstanceGroupManagers.Get(ctx, &computepb.GetRegionInstanceGroupManagerRequest{
+		InstanceGroupManager: ref.Name,
+		Project:              c.Config.ProjectID,
+		Region:               ref.Region,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to read MIG %q in %q (check %s permission): %w", ref.Name, ref.Location(), migGetPermission, err)
+	}
+	shape := mig.GetDistributionPolicy().GetTargetShape()
+	redistribution := mig.GetUpdatePolicy().GetInstanceRedistributionType()
+	if (shape == "" || shape == targetShapeEven) && redistribution != redistributionNone {
+		return fmt.Errorf(
+			"regional MIG needs instanceRedistributionType %s to stop or start specific instances (target shape %s, redistribution %s)",
+			redistributionNone, cmp.Or(shape, targetShapeEven), cmp.Or(redistribution, "PROACTIVE"),
+		)
+	}
+	return nil
 }
 
 // planMIGInstanceChanges returns instance URLs that need a state change and how many were skipped
@@ -532,4 +639,9 @@ func isManagedInstanceInDesiredState(inst *computepb.ManagedInstance, desiredSta
 		return status == gcpUtils.InstanceMIGStopped || status == gcpUtils.InstanceStopped
 	}
 	return status == desiredState
+}
+
+// isCancellation reports whether err comes from a canceled or expired context, which aborts the reconcile.
+func isCancellation(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

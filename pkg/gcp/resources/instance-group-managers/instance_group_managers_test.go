@@ -98,12 +98,11 @@ var _ = Describe("InstanceGroupManagers", func() {
 				config.Client.RegionInstanceGroupManagers = nil
 			})
 
-			It("should return an error", func() {
+			It("should degrade to zonal MIGs only", func() {
 				var err error
 				igm, err = New(ctx, config)
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("GCP RegionInstanceGroupManagers client cannot be nil"))
-				Expect(igm).To(BeNil())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(igm.regionalSupported()).To(BeFalse())
 			})
 		})
 

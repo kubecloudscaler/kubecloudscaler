@@ -95,7 +95,7 @@ spec:
 | `compute.regions.get` | Always | Discover zones in the configured region |
 | `compute.instanceGroupManagers.list` | When using `names` | List zonal and regional MIGs |
 | `compute.instances.list` | When using `labelSelector` | Discover MIGs from labeled instances |
-| `compute.instanceGroupManagers.get` | Always | List the managed instances of each MIG |
+| `compute.instanceGroupManagers.get` | Always | List the managed instances of each MIG, and read the update policy of a regional MIG |
 | `compute.instanceGroupManagers.update` | Always | `stopInstances` / `startInstances` |
 | `compute.zoneOperations.get` | When `waitForOperation` is `true` (zonal MIGs) | Check operation status |
 | `compute.regionOperations.get` | When `waitForOperation` is `true` (regional MIGs) | Check operation status |
@@ -155,12 +155,15 @@ KubeCloudScaler starts and stops instances in zonal and regional Managed Instanc
 - `names` cannot be combined with other resource types in the same `Gcp` resource, because each type would read the same names. Use a separate `Gcp` resource per type.
 - If a GCP autoscaler is attached to the MIG, it may recreate running capacity after a stop — disable or coordinate the autoscaler for off-hours schedules
 - `stopInstances` lowers the MIG `targetSize` and raises `targetStoppedSize` (and `startInstances` does the reverse). A tool that manages `targetSize` declaratively (Terraform, for example) sees a drift during a down period; applying it then creates extra running instances next to the stopped ones
+- A regional MIG with the `EVEN` target shape (the default) must have proactive instance redistribution turned off (`updatePolicy.instanceRedistributionType: NONE`): GCP refuses to stop or start specific instances otherwise, and the MIG is reported as failed with "regional MIG needs instanceRedistributionType NONE". Proactive redistribution is the default for regional MIGs
+- GCP refuses to stop instances in a MIG whose repairs are turned off (`instanceLifecyclePolicy.defaultActionOnFailure: DO_NOTHING`)
+- Regional MIGs need the `RegionInstanceGroupManagers` client in the `ClientSet`; a library caller that does not set it gets zonal MIGs only (regional ones are reported as skipped with `labelSelector`, and as not found with `names`)
 - Success means the MIG accepted the request (or, with `waitForOperation: true`, that the operation completed). Each instance's own stop/start is re-checked on the next reconcile.
 
 #### Resource Selection
 
-- **names**: Explicit MIG names, looked up in every zone of `config.region` and in the region itself
-- **labelSelector**: Discover zonal and regional MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled standalone instances are reported as failed. `created-by` is instance metadata, so it is only trusted as a hint: a MIG outside `config.projectId` / `config.region` is rejected, and a MIG is only scaled when at least one labeled instance naming it is among its managed instances (the others are reported as skipped).
+- **names**: Explicit MIG names, looked up in every zone of `config.region` and in the region itself. A name found in more than one location (a zonal and a regional MIG, or two zones) is reported as ambiguous and none of them is scaled
+- **labelSelector**: Discover zonal and regional MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled standalone instances are reported as failed. `created-by` is instance metadata, so it is only trusted as a hint: its project segment is ignored (MIGs are always looked up in `config.projectId`), a MIG outside `config.region` or its zones is rejected, and a MIG is only scaled when at least one labeled instance naming it is among its managed instances (the others are reported as skipped).
 
 **Example targeting MIGs by name**:
 ```yaml

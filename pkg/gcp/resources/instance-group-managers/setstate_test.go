@@ -46,6 +46,17 @@ func labeled(name, createdBy string) *computepb.Instance {
 	}
 }
 
+func handleRegionalMIG(fake *testutil.FakeCompute, shape, redistribution string) {
+	mig := &computepb.InstanceGroupManager{Name: ptr.To("mig-r")}
+	if shape != "" {
+		mig.DistributionPolicy = &computepb.DistributionPolicy{TargetShape: ptr.To(shape)}
+	}
+	if redistribution != "" {
+		mig.UpdatePolicy = &computepb.InstanceGroupManagerUpdatePolicy{InstanceRedistributionType: ptr.To(redistribution)}
+	}
+	fake.Handle(http.MethodGet, regionalMIGPath(), mig)
+}
+
 func managedInstance(name, status, action string) *computepb.ManagedInstance {
 	return &computepb.ManagedInstance{
 		Instance:       ptr.To(instanceURL(name)),
@@ -162,6 +173,17 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 		Expect(failed[0].Reason).To(ContainSubstring(migListPermission))
 	})
 
+	It("lists zones only without a RegionInstanceGroupManagers client", func() {
+		Expect(cfg.Client.RegionInstanceGroupManagers.Close()).To(Succeed())
+		cfg.Client.RegionInstanceGroupManagers = nil
+
+		success, failed, err := run()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failed).To(BeEmpty())
+		Expect(success).To(HaveLen(1))
+		Expect(fake.Requests(http.MethodGet, regionPath()+"/instanceGroupManagers")).To(BeEmpty())
+	})
+
 	It("returns an error without mutating when every zone and region list fails", func() {
 		fake.HandleError(http.MethodGet, zonePath(zoneB)+"/instanceGroupManagers", http.StatusForbidden)
 		fake.HandleError(http.MethodGet, zonePath(zoneC)+"/instanceGroupManagers", http.StatusForbidden)
@@ -188,6 +210,48 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 				})
 			fake.Handle(http.MethodPost, regionalMIGPath()+"/stopInstances", &computepb.Operation{Name: ptr.To("op-rstop")})
 			fake.Handle(http.MethodPost, regionalMIGPath()+"/startInstances", &computepb.Operation{Name: ptr.To("op-rstart")})
+			handleRegionalMIG(fake, "EVEN", "NONE")
+		})
+
+		DescribeTable("refuses to stop a regional MIG GCP would reject",
+			func(shape, redistribution string) {
+				handleRegionalMIG(fake, shape, redistribution)
+
+				success, failed, err := run()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(success).To(BeEmpty())
+				Expect(failed).To(HaveLen(1))
+				Expect(failed[0].Name).To(Equal(fakeRegion + "/mig-r"))
+				Expect(failed[0].Reason).To(ContainSubstring("regional MIG needs instanceRedistributionType NONE"))
+				Expect(fake.Requests(http.MethodPost, regionalMIGPath()+"/stopInstances")).To(BeEmpty())
+			},
+			Entry("proactive redistribution", "EVEN", "PROACTIVE"),
+			Entry("GCP defaults left unset", "", ""),
+		)
+
+		It("stops a regional MIG whose target shape has no redistribution", func() {
+			handleRegionalMIG(fake, "BALANCED", "")
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(failed).To(BeEmpty())
+			Expect(success).To(HaveLen(1))
+			Expect(fake.Requests(http.MethodPost, regionalMIGPath()+"/stopInstances")).To(HaveLen(1))
+		})
+
+		It("reports a name matching both a zonal and a regional MIG as ambiguous without mutating", func() {
+			cfg.Names = []string{"mig-a"}
+			fake.Handle(http.MethodGet, regionPath()+"/instanceGroupManagers", &computepb.InstanceGroupManagerList{
+				Items: []*computepb.InstanceGroupManager{{Name: ptr.To("mig-a")}},
+			})
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(BeEmpty())
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Name).To(Equal("mig-a"))
+			Expect(failed[0].Reason).To(Equal("ambiguous MIG name: found in " + zoneB + ", " + fakeRegion + "; none scaled"))
+			Expect(fake.RequestsByMethod(http.MethodPost)).To(BeEmpty())
 		})
 
 		It("stops the running instances through the regional API", func() {
@@ -233,16 +297,28 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 			Expect(failed[0].Reason).To(ContainSubstring(migUpdatePermission))
 		})
 
-		It("reports a failed region list and still processes the zones", func() {
+		It("ignores a failed region list when every name resolved in a zone", func() {
 			cfg.Names = []string{"mig-a"}
 			fake.HandleError(http.MethodGet, regionPath()+"/instanceGroupManagers", http.StatusForbidden)
 
 			success, failed, err := run()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(success).To(HaveLen(1))
-			Expect(failed).To(HaveLen(1))
+			Expect(failed).To(BeEmpty())
+		})
+
+		It("reports a failed region list when a name is not found", func() {
+			cfg.Names = []string{"mig-a", "mig-r"}
+			fake.HandleError(http.MethodGet, regionPath()+"/instanceGroupManagers", http.StatusForbidden)
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(HaveLen(1))
+			Expect(failed).To(HaveLen(2))
 			Expect(failed[0].Name).To(Equal(fakeRegion))
 			Expect(failed[0].Reason).To(ContainSubstring(migListPermission))
+			Expect(failed[1].Name).To(Equal("mig-r"))
+			Expect(failed[1].Reason).To(ContainSubstring("some locations could not be listed"))
 		})
 	})
 
@@ -288,6 +364,7 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 					ManagedInstances: []*computepb.ManagedInstance{managedInstance("vm-r", "RUNNING", "NONE")},
 				})
 			fake.Handle(http.MethodPost, regionalMIGPath()+"/stopInstances", &computepb.Operation{Name: ptr.To("op-rstop")})
+			handleRegionalMIG(fake, "EVEN", "NONE")
 			zonalMIG := "projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a"
 			regionalMIG := "projects/p/regions/" + fakeRegion + "/instanceGroupManagers/mig-r"
 			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
@@ -345,18 +422,50 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 			Expect(reqs[0].Body).NotTo(ContainSubstring("vm-forged"))
 		})
 
-		It("rejects a created-by outside the configured project or region without any MIG call", func() {
+		It("rejects a created-by outside the configured region or its zones without any MIG call", func() {
 			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
-				labeled("vm-other-project", "projects/other/zones/"+zoneB+"/instanceGroupManagers/mig-a"),
 				labeled("vm-other-region", "projects/p/regions/us-central1/instanceGroupManagers/mig-r"),
+				labeled("vm-other-zone", "projects/p/zones/us-central1-a/instanceGroupManagers/mig-a"),
 			}})
 
 			success, failed, err := run()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(success).To(BeEmpty())
 			Expect(failed).To(HaveLen(2))
-			Expect(failed[0].Reason).To(ContainSubstring("outside the configured project or region"))
+			Expect(failed[0].Reason).To(ContainSubstring("outside the configured region or its zones"))
 			Expect(fake.RequestsByMethod(http.MethodPost)).To(BeEmpty())
+		})
+
+		It("looks a created-by naming another project up in the configured project only", func() {
+			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+				labeled("vm-other-project", "projects/987654/zones/"+zoneB+"/instanceGroupManagers/mig-a"),
+			}})
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(BeEmpty())
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Reason).To(ContainSubstring("does not manage this instance"))
+			posts := fake.RequestsByMethod(http.MethodPost)
+			Expect(posts).To(HaveLen(1))
+			Expect(posts[0].Path).To(Equal(migPath("mig-a") + "/listManagedInstances"))
+		})
+
+		It("reports regional MIG members as skipped without a RegionInstanceGroupManagers client", func() {
+			Expect(cfg.Client.RegionInstanceGroupManagers.Close()).To(Succeed())
+			cfg.Client.RegionInstanceGroupManagers = nil
+			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+				labeled("vm-1", "projects/p/zones/"+zoneB+"/instanceGroupManagers/mig-a"),
+				labeled("vm-r", "projects/p/regions/"+fakeRegion+"/instanceGroupManagers/mig-r"),
+			}})
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(HaveLen(1))
+			Expect(success[0].Name).To(Equal(zoneB + "/mig-a"))
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Reason).To(ContainSubstring("1 labeled instance(s) belong to a regional MIG"))
+			Expect(fake.Requests(http.MethodPost, regionalMIGPath()+"/listManagedInstances")).To(BeEmpty())
 		})
 
 		It("reports when no labeled instance belongs to a MIG", func() {

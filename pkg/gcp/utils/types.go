@@ -78,10 +78,12 @@ func (r MIGRef) Location() string {
 type MIGDiscoveryResult struct {
 	Refs []MIGRef
 	// Claims holds, per discovered MIG, the labeled instances whose created-by names it.
-	Claims            map[MIGRef][]*computepb.Instance
-	MatchedInstances  int
+	Claims           map[MIGRef][]*computepb.Instance
+	MatchedInstances int
+	// SkippedRegional counts instances of regional MIGs left out of Refs because discovery ran without a region.
+	SkippedRegional   int
 	SkippedStandalone int
-	// Rejected holds the labeled instances whose created-by names a MIG outside the configured project or region.
+	// Rejected holds the labeled instances whose created-by names a MIG outside the configured region or its zones.
 	Rejected []string
 }
 
