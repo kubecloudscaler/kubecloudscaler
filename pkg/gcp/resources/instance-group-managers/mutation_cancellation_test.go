@@ -22,6 +22,6 @@ func TestProcessMIGPropagatesMutationCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, _, err = manager.processMIG(ctx, utils.MIGRef{Name: "mig-a", Zone: zoneB}, utils.InstanceMIGStopped)
+	_, _, err = manager.processMIG(ctx, utils.MIGRef{Name: "mig-a", Zone: zoneB}, nil, utils.InstanceMIGStopped)
 	require.ErrorIs(t, err, context.Canceled)
 }

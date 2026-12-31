@@ -68,6 +68,16 @@ func NewClientSet(ctx context.Context, opts ...option.ClientOption) (*gcpUtils.C
 		return nil, cleanup(fmt.Errorf("failed to create InstanceGroupManagers client: %w", err))
 	}
 
+	cs.RegionInstanceGroupManagers, err = compute.NewRegionInstanceGroupManagersRESTClient(ctx, opts...)
+	if err != nil {
+		return nil, cleanup(fmt.Errorf("failed to create RegionInstanceGroupManagers client: %w", err))
+	}
+
+	cs.RegionOperations, err = compute.NewRegionOperationsRESTClient(ctx, opts...)
+	if err != nil {
+		return nil, cleanup(fmt.Errorf("failed to create RegionOperations client: %w", err))
+	}
+
 	return cs, nil
 }
 

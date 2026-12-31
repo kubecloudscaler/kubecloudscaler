@@ -6,11 +6,11 @@ Scales GCP resources based on time periods.
 
 - Compute Engine VM instances (`common.ResourceVMInstances` = `"vm-instances"`)
 - Managed Instance Groups (`common.ResourceInstanceGroupManagers` = `"instance-group-managers"`)
-  - Uses `instanceGroupManagers.stopInstances`/`startInstances` (MIG-aware API)
+  - Uses `stopInstances`/`startInstances` (MIG-aware API) on `instanceGroupManagers` (zonal) or `regionInstanceGroupManagers` (regional); a regional `EVEN` MIG needs `instanceRedistributionType: NONE` (checked before mutating)
   - Selection: exactly one required (`gcpUtils.ValidateMIGSelection`, enforced in webhook and `New()`); no "all MIGs" mode (GKE node pools)
-    - `resources.names`: explicit zonal MIG names; cannot be combined with other resource types in one CR
-    - `resources.labelSelector`: discover zonal MIGs via instance labels + `created-by` metadata (`matchLabels` only; `matchExpressions` rejected for all GCP types)
-  - Zonal MIGs only; regional MIGs are skipped (not mutated). `vm-instances` skips all MIG-managed VMs (zonal and regional) and reports them as failed.
+    - `resources.names`: explicit MIG names, looked up in every zone of the region and in the region; cannot be combined with other resource types in one CR
+    - `resources.labelSelector`: discover zonal and regional MIGs via instance labels + `created-by` metadata (`matchLabels` only; `matchExpressions` rejected for all GCP types)
+  - `vm-instances` skips all MIG-managed VMs (zonal and regional) and reports them as failed.
   - Do NOT use plain `instances.stop` on MIG-managed VMs — the autohealer will immediately recreate them
 - Do NOT use `"instance"`, `"disk"`, or other arbitrary strings
 

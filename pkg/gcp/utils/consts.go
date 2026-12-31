@@ -33,6 +33,6 @@ const (
 	// InstancePendingStop is the GCP instance pending-stop state.
 	InstancePendingStop = "PENDING_STOP"
 
-	// operationTimeout is the timeout for GCP zone operation polling.
+	// operationTimeout is the timeout for GCP zone and region operation polling.
 	operationTimeout = 5 * time.Minute
 )

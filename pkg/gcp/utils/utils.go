@@ -4,6 +4,7 @@ package utils
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
@@ -182,8 +183,6 @@ func IsInstanceTransitioning(instance *computepb.Instance) bool {
 // IsInstanceMIGManaged returns true if the instance is managed by any MIG (zonal or regional).
 // MIG-managed instances must be scaled via the instance-group-managers resource type —
 // calling instances.stop directly causes the MIG autohealer to immediately recreate them.
-// Note: instance-group-managers currently only operates on zonal MIGs; regional ones are still
-// skipped here so vm-instances does not fight the autohealer.
 func IsInstanceMIGManaged(instance *computepb.Instance) bool {
 	value, ok := createdByValue(instance)
 	if !ok {
@@ -192,15 +191,28 @@ func IsInstanceMIGManaged(instance *computepb.Instance) bool {
 	return isMIGResourceURL(value)
 }
 
-// GetMIGNamesFromInstanceLabels discovers zonal MIGs that own instances matching the label selector.
-// It lists instances by label, reads their created-by metadata, and returns deduplicated MIGRef values.
-// Standalone instances and regional MIGs are counted in the result but not included in Refs
-// (zonal MIGs only are supported for stopInstances/startInstances today).
-// Only matchLabels are honored (matchExpressions are ignored by the underlying filter builder).
+// GetMIGNamesFromInstanceLabels discovers the zonal MIGs that own instances matching the label selector.
+// Regional MIGs are counted in SkippedRegional and left out of Refs.
+//
+// Deprecated: use DiscoverMIGsFromInstanceLabels, which also returns regional MIGs.
 func GetMIGNamesFromInstanceLabels(
 	ctx context.Context,
 	clients *ClientSet,
 	projectID string,
+	zones []string,
+	labelSelector *metaV1.LabelSelector,
+) (MIGDiscoveryResult, error) {
+	return DiscoverMIGsFromInstanceLabels(ctx, clients, projectID, "", zones, labelSelector)
+}
+
+// DiscoverMIGsFromInstanceLabels returns the deduplicated zonal and regional MIGs named by the created-by metadata
+// of the instances matching labelSelector (matchLabels only). With an empty region, regional MIGs are only counted.
+// created-by is editable metadata, so it is a hint: its project is ignored, refs outside region or zones are
+// rejected, and Claims lets the caller check the claimants are really managed by the MIG before mutating it.
+func DiscoverMIGsFromInstanceLabels(
+	ctx context.Context,
+	clients *ClientSet,
+	projectID, region string,
 	zones []string,
 	labelSelector *metaV1.LabelSelector,
 ) (MIGDiscoveryResult, error) {
@@ -209,26 +221,43 @@ func GetMIGNamesFromInstanceLabels(
 		return MIGDiscoveryResult{}, fmt.Errorf("failed to list instances for MIG discovery: %w", err)
 	}
 
-	result := MIGDiscoveryResult{MatchedInstances: len(instances)}
-	seen := make(map[MIGRef]struct{})
+	result := MIGDiscoveryResult{MatchedInstances: len(instances), Claims: map[MIGRef][]*computepb.Instance{}}
 	for _, inst := range instances {
 		value, hasCreatedBy := createdByValue(inst)
-		ref, isZonal := parseMIGRefFromURL(value)
+		ref, isMIG := parseMIGRefFromURL(value)
 		switch {
-		case !hasCreatedBy:
+		case !hasCreatedBy || !isMIG:
 			result.SkippedStandalone++
-		case isZonal:
-			if _, exists := seen[ref]; !exists {
-				seen[ref] = struct{}{}
+		case ref.IsRegional() && region == "":
+			result.SkippedRegional++
+		case !migRefInScope(ref, region, zones):
+			result.Rejected = append(result.Rejected, inst.GetName())
+		default:
+			if _, exists := result.Claims[ref]; !exists {
 				result.Refs = append(result.Refs, ref)
 			}
-		case isMIGResourceURL(value):
-			result.SkippedRegional++
-		default:
-			result.SkippedStandalone++
+			result.Claims[ref] = append(result.Claims[ref], inst)
 		}
 	}
 	return result, nil
+}
+
+// migRefInScope reports whether a MIG named by created-by is in the configured region or one of its zones.
+func migRefInScope(ref MIGRef, region string, zones []string) bool {
+	if ref.IsRegional() {
+		return ref.Region == region
+	}
+	return slices.Contains(zones, ref.Zone)
+}
+
+// IsManagedBy reports whether inst appears in the managed instances of a MIG, by ID or self link.
+func IsManagedBy(inst *computepb.Instance, managed []*computepb.ManagedInstance) bool {
+	return slices.ContainsFunc(managed, func(m *computepb.ManagedInstance) bool {
+		if inst.GetId() != 0 && m.GetId() == inst.GetId() {
+			return true
+		}
+		return inst.GetSelfLink() != "" && m.GetInstance() == inst.GetSelfLink()
+	})
 }
 
 // createdByValue reads the created-by metadata key that MIGs inject into their instances.
@@ -250,21 +279,26 @@ func isMIGResourceURL(url string) bool {
 	return strings.Contains(url, "/instanceGroupManagers/")
 }
 
-// parseMIGRefFromURL extracts zone and MIG name from a GCP resource path of the form:
+// parseMIGRefFromURL extracts the location and MIG name from a GCP resource path of the form:
 //
 //	projects/{project}/zones/{zone}/instanceGroupManagers/{mig-name}
+//	projects/{project}/regions/{region}/instanceGroupManagers/{mig-name}
 //
-// Returns false for regional MIGs (regions/ instead of zones/), empty zone/name, or any unrecognised format.
+// Returns false for an empty location/name or any unrecognised format.
 func parseMIGRefFromURL(url string) (MIGRef, bool) {
 	parts := strings.Split(url, "/")
 	for i := 0; i+3 < len(parts); i++ {
-		if parts[i] == "zones" && parts[i+2] == "instanceGroupManagers" {
-			zone, name := parts[i+1], parts[i+3]
-			if zone == "" || name == "" {
-				return MIGRef{}, false
-			}
-			return MIGRef{Zone: zone, Name: name}, true
+		if parts[i+2] != "instanceGroupManagers" || (parts[i] != "zones" && parts[i] != "regions") {
+			continue
 		}
+		location, name := parts[i+1], parts[i+3]
+		if location == "" || name == "" {
+			return MIGRef{}, false
+		}
+		if parts[i] == "regions" {
+			return MIGRef{Region: location, Name: name}, true
+		}
+		return MIGRef{Zone: location, Name: name}, true
 	}
 	return MIGRef{}, false
 }

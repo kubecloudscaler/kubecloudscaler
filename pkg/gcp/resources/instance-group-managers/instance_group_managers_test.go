@@ -28,8 +28,9 @@ var _ = Describe("InstanceGroupManagers", func() {
 		ctx = log.Logger.WithContext(ctx)
 		config = &utils.Config{
 			Client: &utils.ClientSet{
-				// Non-nil stub so New() passes the nil check; not connected to GCP.
-				InstanceGroupManagers: &compute.InstanceGroupManagersClient{},
+				// Non-nil stubs so New() passes the nil checks; not connected to GCP.
+				InstanceGroupManagers:       &compute.InstanceGroupManagersClient{},
+				RegionInstanceGroupManagers: &compute.RegionInstanceGroupManagersClient{},
 			},
 			ProjectID:         "test-project",
 			Region:            "europe-west1",
@@ -89,6 +90,19 @@ var _ = Describe("InstanceGroupManagers", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("GCP InstanceGroupManagers client cannot be nil"))
 				Expect(igm).To(BeNil())
+			})
+		})
+
+		Context("when RegionInstanceGroupManagers client is nil", func() {
+			BeforeEach(func() {
+				config.Client.RegionInstanceGroupManagers = nil
+			})
+
+			It("should degrade to zonal MIGs only", func() {
+				var err error
+				igm, err = New(ctx, config)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(igm.regionalSupported()).To(BeFalse())
 			})
 		})
 
