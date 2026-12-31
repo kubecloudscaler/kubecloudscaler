@@ -24,6 +24,10 @@ func New(ctx context.Context, config *gcpUtils.Config) (*InstanceGroupManagers, 
 		return nil, fmt.Errorf("GCP InstanceGroupManagers client cannot be nil")
 	}
 
+	if config.Client.RegionInstanceGroupManagers == nil {
+		return nil, fmt.Errorf("GCP RegionInstanceGroupManagers client cannot be nil")
+	}
+
 	if config.ProjectID == "" {
 		return nil, fmt.Errorf("project ID cannot be empty")
 	}

@@ -93,11 +93,12 @@ spec:
 | Permission | Required | Used for |
 |------------|----------|----------|
 | `compute.regions.get` | Always | Discover zones in the configured region |
-| `compute.instanceGroupManagers.list` | When using `names` | List zonal MIGs |
+| `compute.instanceGroupManagers.list` | When using `names` | List zonal and regional MIGs |
 | `compute.instances.list` | When using `labelSelector` | Discover MIGs from labeled instances |
 | `compute.instanceGroupManagers.get` | Always | List the managed instances of each MIG |
 | `compute.instanceGroupManagers.update` | Always | `stopInstances` / `startInstances` |
-| `compute.zoneOperations.get` | When `waitForOperation` is `true` | Check operation status |
+| `compute.zoneOperations.get` | When `waitForOperation` is `true` (zonal MIGs) | Check operation status |
+| `compute.regionOperations.get` | When `waitForOperation` is `true` (regional MIGs) | Check operation status |
 
 The predefined role `roles/compute.instanceAdmin.v1` covers VM and MIG permissions above. For least-privilege, create a custom role with only the permissions you need.
 
@@ -146,20 +147,20 @@ spec:
 
 ### Managed Instance Groups
 
-KubeCloudScaler starts and stops instances in **zonal** Managed Instance Groups on a schedule, using `instanceGroupManagers.stopInstances` / `startInstances`. Boot disks are preserved, and the autohealer does not recreate the stopped instances.
+KubeCloudScaler starts and stops instances in zonal and regional Managed Instance Groups on a schedule, using `stopInstances` / `startInstances` (`instanceGroupManagers` or `regionInstanceGroupManagers`). Boot disks are preserved, and the autohealer does not recreate the stopped instances.
 
 **Limitations**:
-- Zonal MIGs only (regional MIGs are not mutated)
 - Exactly one of `names` or `labelSelector` is required. There is no "all MIGs" mode, because that would include GKE node pools.
 - `labelSelector` supports `matchLabels` only (not `matchExpressions`)
 - `names` cannot be combined with other resource types in the same `Gcp` resource, because each type would read the same names. Use a separate `Gcp` resource per type.
 - If a GCP autoscaler is attached to the MIG, it may recreate running capacity after a stop — disable or coordinate the autoscaler for off-hours schedules
+- `stopInstances` lowers the MIG `targetSize` and raises `targetStoppedSize` (and `startInstances` does the reverse). A tool that manages `targetSize` declaratively (Terraform, for example) sees a drift during a down period; applying it then creates extra running instances next to the stopped ones
 - Success means the MIG accepted the request (or, with `waitForOperation: true`, that the operation completed). Each instance's own stop/start is re-checked on the next reconcile.
 
 #### Resource Selection
 
-- **names**: Explicit zonal MIG names
-- **labelSelector**: Discover zonal MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled instances that are standalone or in a regional MIG are reported as failed.
+- **names**: Explicit MIG names, looked up in every zone of `config.region` and in the region itself
+- **labelSelector**: Discover zonal and regional MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled standalone instances are reported as failed.
 
 **Example targeting MIGs by name**:
 ```yaml
@@ -168,7 +169,7 @@ spec:
     types:
       - instance-group-managers
     names:
-      - my-zonal-mig
+      - my-mig
   config:
     projectId: my-project
     region: europe-west1

@@ -295,36 +295,41 @@ func stringPtr(s string) *string {
 
 var _ = Describe("parseMIGRefFromURL", func() {
 	DescribeTable("URL parsing",
-		func(url string, wantOK bool, wantZone, wantName string) {
+		func(url string, wantOK bool, wantZone, wantRegion, wantName string) {
 			ref, ok := parseMIGRefFromURL(url)
 			Expect(ok).To(Equal(wantOK))
 			if wantOK {
 				Expect(ref.Zone).To(Equal(wantZone))
+				Expect(ref.Region).To(Equal(wantRegion))
 				Expect(ref.Name).To(Equal(wantName))
 			}
 		},
 		Entry("zonal MIG path",
 			"projects/my-project/zones/europe-west1-b/instanceGroupManagers/my-mig",
-			true, "europe-west1-b", "my-mig",
+			true, "europe-west1-b", "", "my-mig",
 		),
 		Entry("zonal MIG path with numeric project",
 			"projects/123456789/zones/us-central1-a/instanceGroupManagers/app-mig",
-			true, "us-central1-a", "app-mig",
+			true, "us-central1-a", "", "app-mig",
 		),
-		Entry("regional MIG returns false",
+		Entry("regional MIG path",
 			"projects/my-project/regions/europe-west1/instanceGroupManagers/my-mig",
-			false, "", "",
+			true, "", "europe-west1", "my-mig",
 		),
 		Entry("empty string returns false",
-			"", false, "", "",
+			"", false, "", "", "",
 		),
 		Entry("unrelated URL returns false",
 			"projects/my-project/zones/europe-west1-b/instances/my-vm",
-			false, "", "",
+			false, "", "", "",
 		),
 		Entry("empty zone/name returns false",
 			"projects/my-project/zones//instanceGroupManagers/",
-			false, "", "",
+			false, "", "", "",
+		),
+		Entry("empty region/name returns false",
+			"projects/my-project/regions//instanceGroupManagers/",
+			false, "", "", "",
 		),
 	)
 })

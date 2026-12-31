@@ -182,8 +182,6 @@ func IsInstanceTransitioning(instance *computepb.Instance) bool {
 // IsInstanceMIGManaged returns true if the instance is managed by any MIG (zonal or regional).
 // MIG-managed instances must be scaled via the instance-group-managers resource type —
 // calling instances.stop directly causes the MIG autohealer to immediately recreate them.
-// Note: instance-group-managers currently only operates on zonal MIGs; regional ones are still
-// skipped here so vm-instances does not fight the autohealer.
 func IsInstanceMIGManaged(instance *computepb.Instance) bool {
 	value, ok := createdByValue(instance)
 	if !ok {
@@ -192,10 +190,9 @@ func IsInstanceMIGManaged(instance *computepb.Instance) bool {
 	return isMIGResourceURL(value)
 }
 
-// GetMIGNamesFromInstanceLabels discovers zonal MIGs that own instances matching the label selector.
+// GetMIGNamesFromInstanceLabels discovers the zonal and regional MIGs that own instances matching the label selector.
 // It lists instances by label, reads their created-by metadata, and returns deduplicated MIGRef values.
-// Standalone instances and regional MIGs are counted in the result but not included in Refs
-// (zonal MIGs only are supported for stopInstances/startInstances today).
+// Standalone instances are counted in the result but not included in Refs.
 // Only matchLabels are honored (matchExpressions are ignored by the underlying filter builder).
 func GetMIGNamesFromInstanceLabels(
 	ctx context.Context,
@@ -213,19 +210,15 @@ func GetMIGNamesFromInstanceLabels(
 	seen := make(map[MIGRef]struct{})
 	for _, inst := range instances {
 		value, hasCreatedBy := createdByValue(inst)
-		ref, isZonal := parseMIGRefFromURL(value)
+		ref, isMIG := parseMIGRefFromURL(value)
 		switch {
-		case !hasCreatedBy:
+		case !hasCreatedBy || !isMIG:
 			result.SkippedStandalone++
-		case isZonal:
+		default:
 			if _, exists := seen[ref]; !exists {
 				seen[ref] = struct{}{}
 				result.Refs = append(result.Refs, ref)
 			}
-		case isMIGResourceURL(value):
-			result.SkippedRegional++
-		default:
-			result.SkippedStandalone++
 		}
 	}
 	return result, nil
@@ -250,21 +243,26 @@ func isMIGResourceURL(url string) bool {
 	return strings.Contains(url, "/instanceGroupManagers/")
 }
 
-// parseMIGRefFromURL extracts zone and MIG name from a GCP resource path of the form:
+// parseMIGRefFromURL extracts the location and MIG name from a GCP resource path of the form:
 //
 //	projects/{project}/zones/{zone}/instanceGroupManagers/{mig-name}
+//	projects/{project}/regions/{region}/instanceGroupManagers/{mig-name}
 //
-// Returns false for regional MIGs (regions/ instead of zones/), empty zone/name, or any unrecognised format.
+// Returns false for an empty location/name or any unrecognised format.
 func parseMIGRefFromURL(url string) (MIGRef, bool) {
 	parts := strings.Split(url, "/")
 	for i := 0; i+3 < len(parts); i++ {
-		if parts[i] == "zones" && parts[i+2] == "instanceGroupManagers" {
-			zone, name := parts[i+1], parts[i+3]
-			if zone == "" || name == "" {
-				return MIGRef{}, false
-			}
-			return MIGRef{Zone: zone, Name: name}, true
+		if parts[i+2] != "instanceGroupManagers" || (parts[i] != "zones" && parts[i] != "regions") {
+			continue
 		}
+		location, name := parts[i+1], parts[i+3]
+		if location == "" || name == "" {
+			return MIGRef{}, false
+		}
+		if parts[i] == "regions" {
+			return MIGRef{Region: location, Name: name}, true
+		}
+		return MIGRef{Zone: location, Name: name}, true
 	}
 	return MIGRef{}, false
 }

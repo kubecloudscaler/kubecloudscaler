@@ -18,9 +18,9 @@ var (
 			"or labelSelector for instance-label-based MIG discovery, not both")
 
 	// ErrMIGSelectionRequired is returned when instance-group-managers has neither names nor matchLabels.
-	// An empty selection would target every zonal MIG in the region, including GKE node pools.
+	// An empty selection would target every MIG in the region, including GKE node pools.
 	ErrMIGSelectionRequired = errors.New(
-		"names or labelSelector.matchLabels is required: an empty selection would target every zonal MIG " +
+		"names or labelSelector.matchLabels is required: an empty selection would target every MIG " +
 			"in the region, including GKE node pools")
 
 	// ErrNamesSharedAcrossTypes is returned when names are set for instance-group-managers alongside other types.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,13 +61,12 @@ func TestGetMIGNamesFromInstanceLabels(t *testing.T) {
 	}
 
 	want := utils.MIGDiscoveryResult{
-		Refs:              []utils.MIGRef{{Name: "mig-a", Zone: testZone}},
+		Refs:              []utils.MIGRef{{Name: "mig-a", Zone: testZone}, {Name: "mig-r", Region: "europe-west1"}},
 		MatchedInstances:  5,
-		SkippedRegional:   1,
 		SkippedStandalone: 2,
 	}
-	if len(got.Refs) != 1 || got.Refs[0] != want.Refs[0] || got.MatchedInstances != want.MatchedInstances ||
-		got.SkippedRegional != want.SkippedRegional || got.SkippedStandalone != want.SkippedStandalone {
+	if !slices.Equal(got.Refs, want.Refs) || got.MatchedInstances != want.MatchedInstances ||
+		got.SkippedStandalone != want.SkippedStandalone {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 
@@ -152,5 +152,62 @@ func TestWaitForZoneOperation_EmptyName(t *testing.T) {
 	err := utils.WaitForZoneOperation(t.Context(), clients, testProject, "", testZone)
 	if err == nil || !strings.Contains(err.Error(), "operation name cannot be empty") {
 		t.Fatalf("expected empty-name error, got %v", err)
+	}
+}
+
+func TestWaitForRegionOperation(t *testing.T) {
+	opPath := "/compute/v1/projects/" + testProject + "/regions/europe-west1/operations/op-1"
+
+	tests := []struct {
+		name    string
+		setup   func(*testutil.FakeCompute)
+		wantErr string
+	}{
+		{
+			name: "done",
+			setup: func(f *testutil.FakeCompute) {
+				f.Handle(http.MethodGet, opPath, &computepb.Operation{Name: ptr.To("op-1"), Status: computepb.Operation_DONE.Enum()})
+			},
+		},
+		{
+			name: "done with error",
+			setup: func(f *testutil.FakeCompute) {
+				f.Handle(http.MethodGet, opPath, &computepb.Operation{
+					Name:   ptr.To("op-1"),
+					Status: computepb.Operation_DONE.Enum(),
+					Error:  &computepb.Error{Errors: []*computepb.Errors{{Code: ptr.To("QUOTA")}}},
+				})
+			},
+			wantErr: "failed",
+		},
+		{
+			name:    "get error",
+			setup:   func(f *testutil.FakeCompute) { f.HandleError(http.MethodGet, opPath, http.StatusForbidden) },
+			wantErr: "failed to get status of region operation",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake, clients := newFake(t)
+			tt.setup(fake)
+
+			err := utils.WaitForRegionOperationEvery(t.Context(), clients, testProject, "op-1", "europe-west1", time.Millisecond)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestWaitForRegionOperation_NilClient(t *testing.T) {
+	err := utils.WaitForRegionOperation(t.Context(), &utils.ClientSet{}, testProject, "op-1", "europe-west1")
+	if err == nil || !strings.Contains(err.Error(), "RegionOperations client cannot be nil") {
+		t.Fatalf("expected nil-client error, got %v", err)
 	}
 }

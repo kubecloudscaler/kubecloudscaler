@@ -72,10 +72,9 @@ func (c *VMInstances) processInstance(
 				Msg("skipping MIG-managed instance; use instance-group-managers resource type")
 		}
 		return nil, []common.ScalerStatusFailed{{
-			Kind: computeInstanceKind,
-			Name: instance.GetName(),
-			Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type " +
-				"(zonal MIGs only; regional MIGs are not supported)",
+			Kind:   computeInstanceKind,
+			Name:   instance.GetName(),
+			Reason: "instance is MIG-managed and was not scaled: use the instance-group-managers resource type",
 		}}, nil
 	}
 	if gcpUtils.IsInstanceTransitioning(instance) {

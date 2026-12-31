@@ -37,9 +37,10 @@ const (
 //   - LabelSelector set: discover MIGs by reading the created-by metadata of instances that match
 //     the selector (matchLabels only). Every managed instance of each discovered MIG is scaled,
 //     not only the labeled ones.
-//   - Names set: enumerate zonal MIGs and keep those whose name is listed.
+//   - Names set: enumerate the zonal MIGs of every zone and the regional MIGs of the region,
+//     and keep those whose name is listed.
 //
-// Only zonal MIGs are supported. Regional MIGs are not mutated.
+// Zonal and regional MIGs are both supported.
 func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	success := make([]common.ScalerStatusSuccess, 0)
 	failed := make([]common.ScalerStatusFailed, 0)
@@ -87,9 +88,8 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 	return success, failed, nil
 }
 
-// discoverByLabels resolves the zonal MIGs owning the instances matched by Config.LabelSelector.
-// Matched instances that are standalone or in a regional MIG are reported as one failed entry,
-// since they will not be scaled.
+// discoverByLabels resolves the zonal and regional MIGs owning the instances matched by Config.LabelSelector.
+// Matched standalone instances are reported as one failed entry, since they will not be scaled.
 func (c *InstanceGroupManagers) discoverByLabels(
 	ctx context.Context,
 	zones []string,
@@ -101,30 +101,28 @@ func (c *InstanceGroupManagers) discoverByLabels(
 		return nil, nil, fmt.Errorf("failed to discover MIGs from instance labels: %w", err)
 	}
 
-	skipped := discovery.SkippedStandalone + discovery.SkippedRegional
-	if skipped == 0 {
+	if discovery.SkippedStandalone == 0 {
 		return discovery.Refs, nil, nil
 	}
 
 	c.logger().Warn().
 		Int("matched", discovery.MatchedInstances).
 		Int("skippedStandalone", discovery.SkippedStandalone).
-		Int("skippedRegional", discovery.SkippedRegional).
-		Msg("labeled instances outside a zonal MIG are not scaled")
+		Msg("labeled instances outside a MIG are not scaled")
 	return discovery.Refs, []common.ScalerStatusFailed{{
 		Kind: migKind,
 		Reason: fmt.Sprintf(
-			"%d of %d labeled instance(s) are not in a zonal MIG and were not scaled "+
-				"(standalone=%d, regional MIG=%d); only zonal MIGs are supported",
-			skipped, discovery.MatchedInstances, discovery.SkippedStandalone, discovery.SkippedRegional,
+			"%d of %d labeled instance(s) are not in a MIG and were not scaled; use the vm-instances resource type for them",
+			discovery.SkippedStandalone, discovery.MatchedInstances,
 		),
 	}}, nil
 }
 
-// discoverByNames lists zonal MIGs in every zone and keeps those named in Config.Names.
-// All zones are listed before any mutation, so a list error cannot drop already-applied successes.
-// A zone that cannot be listed is reported as failed and the other zones are still processed;
-// an error is returned only when every zone fails.
+// discoverByNames lists the zonal MIGs of every zone and the regional MIGs of the region,
+// and keeps those named in Config.Names.
+// Every location is listed before any mutation, so a list error cannot drop already-applied successes.
+// A location that cannot be listed is reported as failed and the others are still processed;
+// an error is returned only when every location fails.
 func (c *InstanceGroupManagers) discoverByNames(
 	ctx context.Context,
 	zones []string,
@@ -134,25 +132,33 @@ func (c *InstanceGroupManagers) discoverByNames(
 		failed   []common.ScalerStatusFailed
 		listErrs []error
 	)
+	locations := make([]gcpUtils.MIGRef, 0, len(zones)+1)
 	for _, zone := range zones {
-		migs, err := c.listMIGsInZone(ctx, zone)
+		locations = append(locations, gcpUtils.MIGRef{Zone: zone})
+	}
+	locations = append(locations, gcpUtils.MIGRef{Region: c.Config.Region})
+
+	for _, loc := range locations {
+		migs, err := c.listMIGs(ctx, loc)
 		if err != nil {
 			listErrs = append(listErrs, err)
-			failed = append(failed, common.ScalerStatusFailed{Kind: migKind, Name: zone, Reason: err.Error()})
-			c.logger().Error().Err(err).Str("zone", zone).Msg("failed to list instance group managers")
+			failed = append(failed, common.ScalerStatusFailed{Kind: migKind, Name: loc.Location(), Reason: err.Error()})
+			c.logger().Error().Err(err).Str("location", loc.Location()).Msg("failed to list instance group managers")
 			continue
 		}
 		for _, mig := range migs {
-			targets = append(targets, gcpUtils.MIGRef{Name: mig.GetName(), Zone: zone})
+			ref := loc
+			ref.Name = mig.GetName()
+			targets = append(targets, ref)
 		}
 	}
-	if len(zones) > 0 && len(listErrs) == len(zones) {
-		return nil, nil, fmt.Errorf("failed to list instance group managers in every zone: %w", errors.Join(listErrs...))
+	if len(listErrs) == len(locations) {
+		return nil, nil, fmt.Errorf("failed to list instance group managers in every zone and region: %w", errors.Join(listErrs...))
 	}
 
-	notFoundReason := "MIG not found in region (zonal MIGs only; check name/region or use a zonal MIG)"
+	notFoundReason := "MIG not found in region or its zones (check name/region)"
 	if len(listErrs) > 0 {
-		notFoundReason += "; some zones could not be listed"
+		notFoundReason += "; some locations could not be listed"
 	}
 	for _, name := range c.Config.Names {
 		if !slices.ContainsFunc(targets, func(t gcpUtils.MIGRef) bool { return t.Name == name }) {
@@ -164,12 +170,22 @@ func (c *InstanceGroupManagers) discoverByNames(
 	return targets, failed, nil
 }
 
-// listMIGsInZone lists all MIGs in a zone and filters by Config.Names when set.
-func (c *InstanceGroupManagers) listMIGsInZone(ctx context.Context, zone string) ([]*computepb.InstanceGroupManager, error) {
-	it := c.Config.Client.InstanceGroupManagers.List(ctx, &computepb.ListInstanceGroupManagersRequest{
-		Project: c.Config.ProjectID,
-		Zone:    zone,
-	})
+// listMIGs lists all MIGs of the zone or region of loc and filters by Config.Names when set.
+func (c *InstanceGroupManagers) listMIGs(ctx context.Context, loc gcpUtils.MIGRef) ([]*computepb.InstanceGroupManager, error) {
+	var it *compute.InstanceGroupManagerIterator
+	scope := "zone"
+	if loc.IsRegional() {
+		scope = "region"
+		it = c.Config.Client.RegionInstanceGroupManagers.List(ctx, &computepb.ListRegionInstanceGroupManagersRequest{
+			Project: c.Config.ProjectID,
+			Region:  loc.Region,
+		})
+	} else {
+		it = c.Config.Client.InstanceGroupManagers.List(ctx, &computepb.ListInstanceGroupManagersRequest{
+			Project: c.Config.ProjectID,
+			Zone:    loc.Zone,
+		})
+	}
 
 	var migs []*computepb.InstanceGroupManager
 	for {
@@ -179,8 +195,8 @@ func (c *InstanceGroupManagers) listMIGsInZone(ctx context.Context, zone string)
 		}
 		if err != nil {
 			return nil, fmt.Errorf(
-				"failed to list instance group managers in zone %q of project %q (check %s permission): %w",
-				zone, c.Config.ProjectID, migListPermission, err,
+				"failed to list instance group managers in %s %q of project %q (check %s permission): %w",
+				scope, loc.Location(), c.Config.ProjectID, migListPermission, err,
 			)
 		}
 		if c.isMIGSelected(mig) {
@@ -206,7 +222,7 @@ func (c *InstanceGroupManagers) processMIG(
 	ref gcpUtils.MIGRef,
 	desiredState string,
 ) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
-	statusName := ref.Zone + "/" + ref.Name
+	statusName := ref.Location() + "/" + ref.Name
 	fail := func(err error, msg string) []common.ScalerStatusFailed {
 		c.logger().Error().Err(err).Str("mig", statusName).Msg(msg)
 		return []common.ScalerStatusFailed{{Kind: migKind, Name: statusName, Reason: err.Error()}}
@@ -290,14 +306,26 @@ func (c *InstanceGroupManagers) listManagedInstances(
 	ctx context.Context,
 	ref gcpUtils.MIGRef,
 ) ([]*computepb.ManagedInstance, error) {
-	it := c.Config.Client.InstanceGroupManagers.ListManagedInstances(
-		ctx,
-		&computepb.ListManagedInstancesInstanceGroupManagersRequest{
-			InstanceGroupManager: ref.Name,
-			Project:              c.Config.ProjectID,
-			Zone:                 ref.Zone,
-		},
-	)
+	var it *compute.ManagedInstanceIterator
+	if ref.IsRegional() {
+		it = c.Config.Client.RegionInstanceGroupManagers.ListManagedInstances(
+			ctx,
+			&computepb.ListManagedInstancesRegionInstanceGroupManagersRequest{
+				InstanceGroupManager: ref.Name,
+				Project:              c.Config.ProjectID,
+				Region:               ref.Region,
+			},
+		)
+	} else {
+		it = c.Config.Client.InstanceGroupManagers.ListManagedInstances(
+			ctx,
+			&computepb.ListManagedInstancesInstanceGroupManagersRequest{
+				InstanceGroupManager: ref.Name,
+				Project:              c.Config.ProjectID,
+				Zone:                 ref.Zone,
+			},
+		)
+	}
 
 	var instances []*computepb.ManagedInstance
 	for {
@@ -307,8 +335,8 @@ func (c *InstanceGroupManagers) listManagedInstances(
 		}
 		if err != nil {
 			return nil, fmt.Errorf(
-				"failed to list managed instances for MIG %q in zone %q (check %s permission): %w",
-				ref.Name, ref.Zone, migGetPermission, err,
+				"failed to list managed instances for MIG %q in %q (check %s permission): %w",
+				ref.Name, ref.Location(), migGetPermission, err,
 			)
 		}
 		instances = append(instances, inst)
@@ -334,28 +362,51 @@ func (c *InstanceGroupManagers) applyMIGState(
 	switch desiredState {
 	case gcpUtils.InstanceRunning:
 		action = "start"
-		op, err = c.Config.Client.InstanceGroupManagers.StartInstances(ctx, &computepb.StartInstancesInstanceGroupManagerRequest{
-			InstanceGroupManager: ref.Name,
-			Project:              c.Config.ProjectID,
-			Zone:                 ref.Zone,
-			InstanceGroupManagersStartInstancesRequestResource: &computepb.InstanceGroupManagersStartInstancesRequest{
-				Instances: instances,
-			},
-		})
+		op, err = c.mutate(ctx, ref, true, instances)
 	case gcpUtils.InstanceMIGStopped:
 		action = "stop"
-		op, err = c.Config.Client.InstanceGroupManagers.StopInstances(ctx, &computepb.StopInstancesInstanceGroupManagerRequest{
-			InstanceGroupManager: ref.Name,
-			Project:              c.Config.ProjectID,
-			Zone:                 ref.Zone,
-			InstanceGroupManagersStopInstancesRequestResource: &computepb.InstanceGroupManagersStopInstancesRequest{
-				Instances: instances,
-			},
-		})
+		op, err = c.mutate(ctx, ref, false, instances)
 	default:
 		return "", fmt.Errorf("unknown desired state: %s", desiredState)
 	}
 	return c.finalizeIGMMutation(ctx, op, ref, action, len(instances), err)
+}
+
+// mutate calls startInstances (start=true) or stopInstances on the zonal or regional MIG of ref.
+func (c *InstanceGroupManagers) mutate(
+	ctx context.Context, ref gcpUtils.MIGRef, start bool, instances []string,
+) (*compute.Operation, error) {
+	cs, project := c.Config.Client, c.Config.ProjectID
+	switch {
+	case ref.IsRegional() && start:
+		return cs.RegionInstanceGroupManagers.StartInstances(ctx, &computepb.StartInstancesRegionInstanceGroupManagerRequest{
+			InstanceGroupManager: ref.Name, Project: project, Region: ref.Region,
+			RegionInstanceGroupManagersStartInstancesRequestResource: &computepb.RegionInstanceGroupManagersStartInstancesRequest{
+				Instances: instances,
+			},
+		})
+	case ref.IsRegional():
+		return cs.RegionInstanceGroupManagers.StopInstances(ctx, &computepb.StopInstancesRegionInstanceGroupManagerRequest{
+			InstanceGroupManager: ref.Name, Project: project, Region: ref.Region,
+			RegionInstanceGroupManagersStopInstancesRequestResource: &computepb.RegionInstanceGroupManagersStopInstancesRequest{
+				Instances: instances,
+			},
+		})
+	case start:
+		return cs.InstanceGroupManagers.StartInstances(ctx, &computepb.StartInstancesInstanceGroupManagerRequest{
+			InstanceGroupManager: ref.Name, Project: project, Zone: ref.Zone,
+			InstanceGroupManagersStartInstancesRequestResource: &computepb.InstanceGroupManagersStartInstancesRequest{
+				Instances: instances,
+			},
+		})
+	default:
+		return cs.InstanceGroupManagers.StopInstances(ctx, &computepb.StopInstancesInstanceGroupManagerRequest{
+			InstanceGroupManager: ref.Name, Project: project, Zone: ref.Zone,
+			InstanceGroupManagersStopInstancesRequestResource: &computepb.InstanceGroupManagersStopInstancesRequest{
+				Instances: instances,
+			},
+		})
+	}
 }
 
 // finalizeIGMMutation turns the mutation result into a status comment, waiting for the operation
@@ -370,26 +421,33 @@ func (c *InstanceGroupManagers) finalizeIGMMutation(
 	err error,
 ) (string, error) {
 	if err != nil {
-		return "", fmt.Errorf("failed to %s %d instance(s) in MIG %q in zone %q (check %s permission): %w",
-			action, count, ref.Name, ref.Zone, migUpdatePermission, err)
+		return "", fmt.Errorf("failed to %s %d instance(s) in MIG %q in %q (check %s permission): %w",
+			action, count, ref.Name, ref.Location(), migUpdatePermission, err)
 	}
 	if op == nil || op.Name() == "" {
-		return "", fmt.Errorf("failed to %s instances in MIG %q in zone %q: no operation returned",
-			action, ref.Name, ref.Zone)
+		return "", fmt.Errorf("failed to %s instances in MIG %q in %q: no operation returned",
+			action, ref.Name, ref.Location())
 	}
 	if !c.Config.WaitForOperation {
 		c.logger().Info().
-			Str("mig", ref.Zone+"/"+ref.Name).
+			Str("mig", ref.Location()+"/"+ref.Name).
 			Str("action", action).
 			Str("operation", op.Name()).
 			Msg("MIG mutation accepted; not waiting for operation completion (waitForOperation=false)")
 		return fmt.Sprintf("%s requested for %d instance(s); operation %s not awaited", action, count, op.Name()), nil
 	}
-	if err := gcpUtils.WaitForZoneOperation(ctx, c.Config.Client, c.Config.ProjectID, op.Name(), ref.Zone); err != nil {
+	if err := c.waitForOperation(ctx, ref, op.Name()); err != nil {
 		return "", fmt.Errorf("%s requested for %d instance(s) in MIG %q (operation %q) but did not complete successfully: %w",
 			action, count, ref.Name, op.Name(), err)
 	}
 	return fmt.Sprintf("%s completed for %d instance(s)", action, count), nil
+}
+
+func (c *InstanceGroupManagers) waitForOperation(ctx context.Context, ref gcpUtils.MIGRef, operation string) error {
+	if ref.IsRegional() {
+		return gcpUtils.WaitForRegionOperation(ctx, c.Config.Client, c.Config.ProjectID, operation, ref.Region)
+	}
+	return gcpUtils.WaitForZoneOperation(ctx, c.Config.Client, c.Config.ProjectID, operation, ref.Zone)
 }
 
 // getDesiredState determines the desired state based on the current period.

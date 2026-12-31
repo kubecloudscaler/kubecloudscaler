@@ -24,45 +24,59 @@ type ClientSet struct {
 	ZoneOperations        *compute.ZoneOperationsClient
 	Regions               *compute.RegionsClient
 	InstanceGroupManagers *compute.InstanceGroupManagersClient
+	// RegionInstanceGroupManagers and RegionOperations serve regional MIGs.
+	RegionInstanceGroupManagers *compute.RegionInstanceGroupManagersClient
+	RegionOperations            *compute.RegionOperationsClient
 }
 
 // Close releases all underlying GCP client connections.
 func (cs *ClientSet) Close() error {
-	var errs []error
-	if cs.Instances != nil {
-		if err := cs.Instances.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if cs.ZoneOperations != nil {
-		if err := cs.ZoneOperations.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if cs.Regions != nil {
-		if err := cs.Regions.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if cs.InstanceGroupManagers != nil {
-		if err := cs.InstanceGroupManagers.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return errors.Join(
+		closeClient(cs.Instances),
+		closeClient(cs.ZoneOperations),
+		closeClient(cs.Regions),
+		closeClient(cs.InstanceGroupManagers),
+		closeClient(cs.RegionInstanceGroupManagers),
+		closeClient(cs.RegionOperations),
+	)
 }
 
-// MIGRef identifies a zonal Managed Instance Group by name and zone.
+// closeClient closes c, treating a nil client as already closed.
+func closeClient[T any, P interface {
+	*T
+	Close() error
+}](c P) error {
+	if c == nil {
+		return nil
+	}
+	return c.Close()
+}
+
+// MIGRef identifies a Managed Instance Group by name and location.
+// Exactly one of Zone (zonal MIG) or Region (regional MIG) is set.
 type MIGRef struct {
-	Name string
-	Zone string
+	Name   string
+	Zone   string
+	Region string
 }
 
-// MIGDiscoveryResult is the outcome of discovering zonal MIGs from labeled instances.
+// IsRegional reports whether the MIG is regional.
+func (r MIGRef) IsRegional() bool {
+	return r.Region != ""
+}
+
+// Location returns the zone of a zonal MIG or the region of a regional MIG.
+func (r MIGRef) Location() string {
+	if r.IsRegional() {
+		return r.Region
+	}
+	return r.Zone
+}
+
+// MIGDiscoveryResult is the outcome of discovering MIGs from labeled instances.
 type MIGDiscoveryResult struct {
 	Refs              []MIGRef
 	MatchedInstances  int
-	SkippedRegional   int
 	SkippedStandalone int
 }
 
