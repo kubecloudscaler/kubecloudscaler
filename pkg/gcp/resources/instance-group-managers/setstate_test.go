@@ -32,9 +32,23 @@ func regionPath() string { return basePath + "/regions/" + fakeRegion }
 
 func regionalMIGPath() string { return regionPath() + "/instanceGroupManagers/mig-r" }
 
+func instanceURL(name string) string {
+	return "https://www.googleapis.com/compute/v1/projects/" + fakeProject + "/zones/" + zoneB + "/instances/" + name
+}
+
+// labeled returns an env=dev instance of zoneB whose created-by metadata names createdBy.
+func labeled(name, createdBy string) *computepb.Instance {
+	return &computepb.Instance{
+		Name:     ptr.To(name),
+		SelfLink: ptr.To(instanceURL(name)),
+		Labels:   map[string]string{"env": "dev"},
+		Metadata: testutil.CreatedByMetadata(createdBy),
+	}
+}
+
 func managedInstance(name, status, action string) *computepb.ManagedInstance {
 	return &computepb.ManagedInstance{
-		Instance:       ptr.To("https://www.googleapis.com/compute/v1/projects/" + fakeProject + "/zones/" + zoneB + "/instances/" + name),
+		Instance:       ptr.To(instanceURL(name)),
 		InstanceStatus: ptr.To(status),
 		CurrentAction:  ptr.To(action),
 	}
@@ -277,9 +291,9 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 			zonalMIG := "projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a"
 			regionalMIG := "projects/p/regions/" + fakeRegion + "/instanceGroupManagers/mig-r"
 			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
-				{Name: ptr.To("vm-1"), Labels: map[string]string{"env": "dev"}, Metadata: testutil.CreatedByMetadata(zonalMIG)},
-				{Name: ptr.To("vm-2"), Labels: map[string]string{"env": "dev"}, Metadata: testutil.CreatedByMetadata(zonalMIG)},
-				{Name: ptr.To("vm-r"), Labels: map[string]string{"env": "dev"}, Metadata: testutil.CreatedByMetadata(regionalMIG)},
+				labeled("vm-1", zonalMIG),
+				labeled("vm-2", zonalMIG),
+				labeled("vm-r", regionalMIG),
 				{Name: ptr.To("vm-s"), Labels: map[string]string{"env": "dev"}},
 				{Name: ptr.To("vm-excluded"), Labels: map[string]string{"env": "prod"}},
 			}})
@@ -296,6 +310,53 @@ var _ = Describe("InstanceGroupManagers.SetState", func() {
 
 			listReq := fake.Requests(http.MethodGet, zonePath(zoneB)+"/instances")
 			Expect(listReq).To(HaveLen(1))
+		})
+
+		It("does not mutate a MIG named by a forged created-by", func() {
+			forged := "projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a"
+			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+				labeled("vm-forged", forged),
+			}})
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(BeEmpty())
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Name).To(Equal("vm-forged"))
+			Expect(failed[0].Reason).To(ContainSubstring("does not manage this instance"))
+			Expect(fake.Requests(http.MethodPost, migPath("mig-a")+"/listManagedInstances")).To(HaveLen(1))
+			Expect(fake.Requests(http.MethodPost, migPath("mig-a")+"/stopInstances")).To(BeEmpty())
+		})
+
+		It("scales a MIG with one genuine member and reports the forged claimant", func() {
+			zonalMIG := "projects/p/zones/" + zoneB + "/instanceGroupManagers/mig-a"
+			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+				labeled("vm-1", zonalMIG),
+				labeled("vm-forged", zonalMIG),
+			}})
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(HaveLen(1))
+			Expect(failed).To(HaveLen(1))
+			Expect(failed[0].Name).To(Equal("vm-forged"))
+			reqs := fake.Requests(http.MethodPost, migPath("mig-a")+"/stopInstances")
+			Expect(reqs).To(HaveLen(1))
+			Expect(reqs[0].Body).NotTo(ContainSubstring("vm-forged"))
+		})
+
+		It("rejects a created-by outside the configured project or region without any MIG call", func() {
+			fake.Handle(http.MethodGet, zonePath(zoneB)+"/instances", &computepb.InstanceList{Items: []*computepb.Instance{
+				labeled("vm-other-project", "projects/other/zones/"+zoneB+"/instanceGroupManagers/mig-a"),
+				labeled("vm-other-region", "projects/p/regions/us-central1/instanceGroupManagers/mig-r"),
+			}})
+
+			success, failed, err := run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(success).To(BeEmpty())
+			Expect(failed).To(HaveLen(2))
+			Expect(failed[0].Reason).To(ContainSubstring("outside the configured project or region"))
+			Expect(fake.RequestsByMethod(http.MethodPost)).To(BeEmpty())
 		})
 
 		It("reports when no labeled instance belongs to a MIG", func() {

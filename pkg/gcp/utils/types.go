@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	compute "cloud.google.com/go/compute/apiv1"
+	computepb "cloud.google.com/go/compute/apiv1/computepb"
 	periodPkg "github.com/kubecloudscaler/kubecloudscaler/pkg/period"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -75,9 +76,13 @@ func (r MIGRef) Location() string {
 
 // MIGDiscoveryResult is the outcome of discovering MIGs from labeled instances.
 type MIGDiscoveryResult struct {
-	Refs              []MIGRef
+	Refs []MIGRef
+	// Claims holds, per discovered MIG, the labeled instances whose created-by names it.
+	Claims            map[MIGRef][]*computepb.Instance
 	MatchedInstances  int
 	SkippedStandalone int
+	// Rejected holds the labeled instances whose created-by names a MIG outside the configured project or region.
+	Rejected []string
 }
 
 // Config defines the configuration for GCP resource management.

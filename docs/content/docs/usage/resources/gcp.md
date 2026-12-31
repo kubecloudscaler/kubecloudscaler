@@ -160,7 +160,7 @@ KubeCloudScaler starts and stops instances in zonal and regional Managed Instanc
 #### Resource Selection
 
 - **names**: Explicit MIG names, looked up in every zone of `config.region` and in the region itself
-- **labelSelector**: Discover zonal and regional MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled standalone instances are reported as failed.
+- **labelSelector**: Discover zonal and regional MIGs by listing instances with matching labels and reading their `created-by` metadata. **Every** instance in each discovered MIG is scaled, not only the labeled ones. Labeled standalone instances are reported as failed. `created-by` is instance metadata, so it is only trusted as a hint: a MIG outside `config.projectId` / `config.region` is rejected, and a MIG is only scaled when at least one labeled instance naming it is among its managed instances (the others are reported as skipped).
 
 **Example targeting MIGs by name**:
 ```yaml

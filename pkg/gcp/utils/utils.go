@@ -4,6 +4,7 @@ package utils
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
@@ -192,12 +193,15 @@ func IsInstanceMIGManaged(instance *computepb.Instance) bool {
 
 // GetMIGNamesFromInstanceLabels discovers the zonal and regional MIGs that own instances matching the label selector.
 // It lists instances by label, reads their created-by metadata, and returns deduplicated MIGRef values.
+// created-by is instance metadata, editable by anyone allowed to set metadata, so it is only a hint:
+// a ref outside projectID, region or zones is rejected, and Claims keeps the claiming instances so the
+// caller can check they are really managed by the MIG before mutating it.
 // Standalone instances are counted in the result but not included in Refs.
 // Only matchLabels are honored (matchExpressions are ignored by the underlying filter builder).
 func GetMIGNamesFromInstanceLabels(
 	ctx context.Context,
 	clients *ClientSet,
-	projectID string,
+	projectID, region string,
 	zones []string,
 	labelSelector *metaV1.LabelSelector,
 ) (MIGDiscoveryResult, error) {
@@ -206,22 +210,68 @@ func GetMIGNamesFromInstanceLabels(
 		return MIGDiscoveryResult{}, fmt.Errorf("failed to list instances for MIG discovery: %w", err)
 	}
 
-	result := MIGDiscoveryResult{MatchedInstances: len(instances)}
-	seen := make(map[MIGRef]struct{})
+	result := MIGDiscoveryResult{MatchedInstances: len(instances), Claims: map[MIGRef][]*computepb.Instance{}}
 	for _, inst := range instances {
 		value, hasCreatedBy := createdByValue(inst)
 		ref, isMIG := parseMIGRefFromURL(value)
 		switch {
 		case !hasCreatedBy || !isMIG:
 			result.SkippedStandalone++
+		case !migRefInScope(ref, projectFromURL(value), projectID, region, zones):
+			result.Rejected = append(result.Rejected, inst.GetName())
 		default:
-			if _, exists := seen[ref]; !exists {
-				seen[ref] = struct{}{}
+			if _, exists := result.Claims[ref]; !exists {
 				result.Refs = append(result.Refs, ref)
 			}
+			result.Claims[ref] = append(result.Claims[ref], inst)
 		}
 	}
 	return result, nil
+}
+
+// migRefInScope reports whether a MIG named by created-by belongs to the configured project and region.
+// A numeric project (project number) is accepted since created-by may use it instead of the project ID.
+func migRefInScope(ref MIGRef, project, projectID, region string, zones []string) bool {
+	if project != projectID && !isProjectNumber(project) {
+		return false
+	}
+	if ref.IsRegional() {
+		return ref.Region == region
+	}
+	return slices.Contains(zones, ref.Zone)
+}
+
+func isProjectNumber(project string) bool {
+	if project == "" {
+		return false
+	}
+	for _, r := range project {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// projectFromURL returns the {project} segment of a projects/{project}/... resource path, or "".
+func projectFromURL(url string) string {
+	parts := strings.Split(url, "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] == "projects" {
+			return parts[i+1]
+		}
+	}
+	return ""
+}
+
+// IsManagedBy reports whether inst appears in the managed instances of a MIG, by ID or self link.
+func IsManagedBy(inst *computepb.Instance, managed []*computepb.ManagedInstance) bool {
+	return slices.ContainsFunc(managed, func(m *computepb.ManagedInstance) bool {
+		if inst.GetId() != 0 && m.GetId() == inst.GetId() {
+			return true
+		}
+		return inst.GetSelfLink() != "" && m.GetInstance() == inst.GetSelfLink()
+	})
 }
 
 // createdByValue reads the created-by metadata key that MIGs inject into their instances.

@@ -52,10 +52,11 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 
 	var (
 		targets         []gcpUtils.MIGRef
+		claims          map[gcpUtils.MIGRef][]*computepb.Instance
 		selectionFailed []common.ScalerStatusFailed
 	)
 	if c.Config.LabelSelector != nil {
-		targets, selectionFailed, err = c.discoverByLabels(ctx, zones)
+		targets, claims, selectionFailed, err = c.discoverByLabels(ctx, zones)
 	} else {
 		targets, selectionFailed, err = c.discoverByNames(ctx, zones)
 	}
@@ -77,7 +78,7 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 
 	desiredState := c.getDesiredState()
 	for _, t := range targets {
-		migSuccess, migFailed, err := c.processMIG(ctx, t, desiredState)
+		migSuccess, migFailed, err := c.processMIG(ctx, t, claims[t], desiredState)
 		if err != nil {
 			return success, failed, err
 		}
@@ -89,33 +90,44 @@ func (c *InstanceGroupManagers) SetState(ctx context.Context) ([]common.ScalerSt
 }
 
 // discoverByLabels resolves the zonal and regional MIGs owning the instances matched by Config.LabelSelector.
-// Matched standalone instances are reported as one failed entry, since they will not be scaled.
+// Matched standalone instances are reported as one failed entry, since they will not be scaled, and so is each
+// instance whose created-by names a MIG outside the configured project or region.
+// The returned claims let processMIG check that the claiming instances are really managed by each MIG.
 func (c *InstanceGroupManagers) discoverByLabels(
 	ctx context.Context,
 	zones []string,
-) ([]gcpUtils.MIGRef, []common.ScalerStatusFailed, error) {
+) ([]gcpUtils.MIGRef, map[gcpUtils.MIGRef][]*computepb.Instance, []common.ScalerStatusFailed, error) {
 	discovery, err := gcpUtils.GetMIGNamesFromInstanceLabels(
-		ctx, c.Config.Client, c.Config.ProjectID, zones, c.Config.LabelSelector,
+		ctx, c.Config.Client, c.Config.ProjectID, c.Config.Region, zones, c.Config.LabelSelector,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to discover MIGs from instance labels: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to discover MIGs from instance labels: %w", err)
 	}
 
-	if discovery.SkippedStandalone == 0 {
-		return discovery.Refs, nil, nil
+	var failed []common.ScalerStatusFailed
+	for _, name := range discovery.Rejected {
+		c.logger().Warn().Str("instance", name).Msg("created-by names a MIG outside the configured project or region")
+		failed = append(failed, common.ScalerStatusFailed{
+			Kind:   migKind,
+			Name:   name,
+			Reason: "created-by names a MIG outside the configured project or region; skipped",
+		})
 	}
 
-	c.logger().Warn().
-		Int("matched", discovery.MatchedInstances).
-		Int("skippedStandalone", discovery.SkippedStandalone).
-		Msg("labeled instances outside a MIG are not scaled")
-	return discovery.Refs, []common.ScalerStatusFailed{{
-		Kind: migKind,
-		Reason: fmt.Sprintf(
-			"%d of %d labeled instance(s) are not in a MIG and were not scaled; use the vm-instances resource type for them",
-			discovery.SkippedStandalone, discovery.MatchedInstances,
-		),
-	}}, nil
+	if discovery.SkippedStandalone > 0 {
+		c.logger().Warn().
+			Int("matched", discovery.MatchedInstances).
+			Int("skippedStandalone", discovery.SkippedStandalone).
+			Msg("labeled instances outside a MIG are not scaled")
+		failed = append(failed, common.ScalerStatusFailed{
+			Kind: migKind,
+			Reason: fmt.Sprintf(
+				"%d of %d labeled instance(s) are not in a MIG and were not scaled; use the vm-instances resource type for them",
+				discovery.SkippedStandalone, discovery.MatchedInstances,
+			),
+		})
+	}
+	return discovery.Refs, discovery.Claims, failed, nil
 }
 
 // discoverByNames lists the zonal MIGs of every zone and the regional MIGs of the region,
@@ -217,9 +229,12 @@ func (c *InstanceGroupManagers) isMIGSelected(mig *computepb.InstanceGroupManage
 
 // processMIG lists managed instances in a MIG, determines which ones need a state change,
 // then calls StopInstances or StartInstances on the MIG with those instance URLs.
+// With label discovery, claims are the labeled instances whose created-by names the MIG: the MIG is only
+// mutated if at least one of them is among its managed instances, and the others are reported as skipped.
 func (c *InstanceGroupManagers) processMIG(
 	ctx context.Context,
 	ref gcpUtils.MIGRef,
+	claims []*computepb.Instance,
 	desiredState string,
 ) ([]common.ScalerStatusSuccess, []common.ScalerStatusFailed, error) {
 	statusName := ref.Location() + "/" + ref.Name
@@ -236,6 +251,11 @@ func (c *InstanceGroupManagers) processMIG(
 		return nil, fail(err, "failed to list MIG managed instances"), nil
 	}
 
+	unverified, verified := c.verifyClaims(statusName, claims, instances)
+	if !verified {
+		return nil, unverified, nil
+	}
+
 	status := common.ScalerStatusSuccess{Kind: migKind, Name: statusName}
 	toChange, skippedTransitioning := planMIGInstanceChanges(instances, desiredState)
 
@@ -247,7 +267,7 @@ func (c *InstanceGroupManagers) processMIG(
 				Int("transitioning", skippedTransitioning).
 				Msg("skipping MIG instances still transitioning")
 		}
-		return []common.ScalerStatusSuccess{status}, nil, nil
+		return []common.ScalerStatusSuccess{status}, unverified, nil
 	}
 
 	if c.Config.DryRun || gcpUtils.DryRunFromContext(ctx) {
@@ -256,7 +276,7 @@ func (c *InstanceGroupManagers) processMIG(
 			Str("mig", statusName).
 			Int("toChange", len(toChange)).
 			Msg("dry-run: would change MIG instance state")
-		return []common.ScalerStatusSuccess{status}, nil, nil
+		return []common.ScalerStatusSuccess{status}, unverified, nil
 	}
 
 	status.Comment, err = c.applyMIGState(ctx, ref, desiredState, toChange)
@@ -264,10 +284,41 @@ func (c *InstanceGroupManagers) processMIG(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, nil, err
 		}
-		return nil, fail(err, "failed to apply MIG state"), nil
+		return nil, append(unverified, fail(err, "failed to apply MIG state")...), nil
 	}
 
-	return []common.ScalerStatusSuccess{status}, nil, nil
+	return []common.ScalerStatusSuccess{status}, unverified, nil
+}
+
+// verifyClaims checks, with label discovery, that the labeled instances whose created-by names the MIG are among
+// its managed instances. It returns a skipped entry per claimant that is not, and whether the MIG may be mutated
+// (always true with name selection).
+func (c *InstanceGroupManagers) verifyClaims(
+	statusName string,
+	claims []*computepb.Instance,
+	managed []*computepb.ManagedInstance,
+) ([]common.ScalerStatusFailed, bool) {
+	if c.Config.LabelSelector == nil {
+		return nil, true
+	}
+	var (
+		unverified []common.ScalerStatusFailed
+		verified   bool
+	)
+	for _, inst := range claims {
+		if gcpUtils.IsManagedBy(inst, managed) {
+			verified = true
+			continue
+		}
+		c.logger().Warn().Str("instance", inst.GetName()).Str("mig", statusName).
+			Msg("created-by names a MIG that does not manage the instance")
+		unverified = append(unverified, common.ScalerStatusFailed{
+			Kind:   migKind,
+			Name:   inst.GetName(),
+			Reason: fmt.Sprintf("created-by names MIG %s, which does not manage this instance; skipped", statusName),
+		})
+	}
+	return unverified, verified
 }
 
 // planMIGInstanceChanges returns instance URLs that need a state change and how many were skipped

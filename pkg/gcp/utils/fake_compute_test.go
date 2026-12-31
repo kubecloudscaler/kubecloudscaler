@@ -51,23 +51,33 @@ func TestGetMIGNamesFromInstanceLabels(t *testing.T) {
 		instanceCreatedBy("r-1", "projects/p/regions/europe-west1/instanceGroupManagers/mig-r"),
 		instanceCreatedBy("s-1", ""),
 		instanceCreatedBy("s-2", "projects/p/zones/"+testZone+"/instanceTemplates/tpl"),
+		instanceCreatedBy("n-1", "projects/123456/zones/"+testZone+"/instanceGroupManagers/mig-n"),
+		instanceCreatedBy("x-project", "projects/other/zones/"+testZone+"/instanceGroupManagers/mig-x"),
+		instanceCreatedBy("x-region", "projects/p/regions/us-central1/instanceGroupManagers/mig-x"),
+		instanceCreatedBy("x-zone", "projects/p/zones/us-central1-a/instanceGroupManagers/mig-x"),
 		{Name: ptr.To("not-matching"), Labels: map[string]string{"env": "prod"}},
 	}})
 
 	ls := &metaV1.LabelSelector{MatchLabels: map[string]string{"env": "dev"}}
-	got, err := utils.GetMIGNamesFromInstanceLabels(t.Context(), clients, testProject, []string{testZone}, ls)
+	got, err := utils.GetMIGNamesFromInstanceLabels(t.Context(), clients, testProject, "europe-west1", []string{testZone}, ls)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	want := utils.MIGDiscoveryResult{
-		Refs:              []utils.MIGRef{{Name: "mig-a", Zone: testZone}, {Name: "mig-r", Region: "europe-west1"}},
-		MatchedInstances:  5,
+		Refs: []utils.MIGRef{
+			{Name: "mig-a", Zone: testZone}, {Name: "mig-r", Region: "europe-west1"}, {Name: "mig-n", Zone: testZone},
+		},
+		MatchedInstances:  9,
 		SkippedStandalone: 2,
+		Rejected:          []string{"x-project", "x-region", "x-zone"},
 	}
 	if !slices.Equal(got.Refs, want.Refs) || got.MatchedInstances != want.MatchedInstances ||
-		got.SkippedStandalone != want.SkippedStandalone {
+		got.SkippedStandalone != want.SkippedStandalone || !slices.Equal(got.Rejected, want.Rejected) {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if claims := got.Claims[want.Refs[0]]; len(claims) != 2 || claims[0].GetName() != "a-1" || claims[1].GetName() != "a-2" {
+		t.Fatalf("unexpected claims for mig-a: %+v", claims)
 	}
 
 	reqs := fake.Requests(http.MethodGet, testZonePath+"/instances")
@@ -80,7 +90,7 @@ func TestGetMIGNamesFromInstanceLabels_ListError(t *testing.T) {
 	fake, clients := newFake(t)
 	fake.HandleError(http.MethodGet, testZonePath+"/instances", http.StatusForbidden)
 
-	_, err := utils.GetMIGNamesFromInstanceLabels(t.Context(), clients, testProject, []string{testZone}, nil)
+	_, err := utils.GetMIGNamesFromInstanceLabels(t.Context(), clients, testProject, "europe-west1", []string{testZone}, nil)
 	if err == nil || !strings.Contains(err.Error(), "failed to list instances for MIG discovery") {
 		t.Fatalf("expected wrapped list error, got %v", err)
 	}
