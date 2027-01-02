@@ -8,7 +8,7 @@ require (
 	github.com/onsi/ginkgo/v2 v2.41.2
 	github.com/onsi/gomega v1.47.8
 	github.com/prometheus/client_golang v1.25.0
-	github.com/rs/zerolog v1.35.1
+	github.com/rs/zerolog v1.36.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/api v0.319.0
 	google.golang.org/protobuf v1.36.12
