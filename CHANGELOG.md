@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.13.4](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.3...v1.13.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update github.com/actions/actions-runner-controller digest to 177dda4 ([#374](https://github.com/kubecloudscaler/kubecloudscaler/issues/374)) ([02d9e63](https://github.com/kubecloudscaler/kubecloudscaler/commit/02d9e63fdd7e521dd0393693974753847c49cea3))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.40.4 ([#376](https://github.com/kubecloudscaler/kubecloudscaler/issues/376)) ([540c8de](https://github.com/kubecloudscaler/kubecloudscaler/commit/540c8dee08281324a3f007b8a82a6c396ff54cc9))
+* **deps:** update module github.com/rs/zerolog to v1.36.0 ([#385](https://github.com/kubecloudscaler/kubecloudscaler/issues/385)) ([fc6c585](https://github.com/kubecloudscaler/kubecloudscaler/commit/fc6c585d08b97e21739f313b1dca8855dfc1ea19))
+* **deps:** update onsi-group ([#368](https://github.com/kubecloudscaler/kubecloudscaler/issues/368)) ([96f57bd](https://github.com/kubecloudscaler/kubecloudscaler/commit/96f57bda777046678f494280f4c7a2d42cb9b93e))
+* **deps:** update onsi-group ([#371](https://github.com/kubecloudscaler/kubecloudscaler/issues/371)) ([7610b53](https://github.com/kubecloudscaler/kubecloudscaler/commit/7610b53c46193ae0e50f86edcf62f663ef8813b1))
+* **deps:** update onsi-group ([#372](https://github.com/kubecloudscaler/kubecloudscaler/issues/372)) ([e1ce600](https://github.com/kubecloudscaler/kubecloudscaler/commit/e1ce600dbbf41d00cb730c1142923383a5c86385))
+* **deps:** update onsi-group ([#375](https://github.com/kubecloudscaler/kubecloudscaler/issues/375)) ([acd89c3](https://github.com/kubecloudscaler/kubecloudscaler/commit/acd89c35669d50d3366f283dbfbc5c6d96936be5))
+* **deps:** update onsi-group ([#377](https://github.com/kubecloudscaler/kubecloudscaler/issues/377)) ([d486ae2](https://github.com/kubecloudscaler/kubecloudscaler/commit/d486ae2380b9cc668718a8501d738da16e8932c6))
+* **deps:** update onsi-group ([#380](https://github.com/kubecloudscaler/kubecloudscaler/issues/380)) ([7982b3f](https://github.com/kubecloudscaler/kubecloudscaler/commit/7982b3f5cc327f624ce252d6f8225fe0865418ae))
+* **deps:** update onsi-group ([#384](https://github.com/kubecloudscaler/kubecloudscaler/issues/384)) ([10a0b53](https://github.com/kubecloudscaler/kubecloudscaler/commit/10a0b53ddbb8c05542a92c6dfb950c039aa9f8ea))
+
 ## [1.13.3](https://github.com/kubecloudscaler/kubecloudscaler/compare/v1.13.2...v1.13.3) (2026-12-20)
 
 
